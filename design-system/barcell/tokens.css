@@ -1,0 +1,145 @@
+/* Barcell Design Tokens — Precision Studio x Tactile Mastery
+ * WCAG 2.2 AA Contrast-Audited Dual Theme (Light Paper Grid + Slate/OLED Dark)
+ * Synchronized with design-system/barcell/tokens.json & MASTER.md
+ */
+
+/* === PRIMITIVES & TYPOGRAPHY === */
+:root {
+  --font-heading: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-body: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --space-xl: 32px;
+  --space-2xl: 48px;
+  --space-3xl: 64px;
+
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+
+  /* Colorblind-Safe SVG Connector Dash Patterns (shape parity) */
+  --dash-ref-1: none;
+  --dash-ref-2: 6 3;
+  --dash-ref-3: 2 2;
+  --dash-ref-4: 8 3 2 3;
+  --dash-ref-5: 4 4;
+  --dash-ref-6: 10 2 2 2;
+}
+
+/* === SEMANTIC LIGHT MODE ("Precision Paper Studio") === */
+:root {
+  --color-primary: #0F766E;          /* 5.47:1 with #FFFFFF */
+  --color-on-primary: #FFFFFF;
+  --color-primary-bright: #0D9488;   /* NON-TEXT ONLY: icons, rings, progress fills */
+  --color-on-primary-bright: #FFFFFF;
+  --color-secondary: #14B8A6;
+  --color-on-secondary: #042F2E;
+  --color-accent: #C2410C;           /* 5.18:1 with #FFFFFF */
+  --color-on-accent: #FFFFFF;
+  --color-accent-soft: #FB923C;
+  --color-on-accent-soft: #431407;
+
+  --color-background: #F8FAFC;
+  --color-sheet-surface: #FFFFFF;
+  --color-header-surface: #F1F5F9;
+  --color-foreground: #0F172A;
+  --color-card: #FFFFFF;
+  --color-card-foreground: #0F172A;
+  --color-muted: #F1F5F9;
+  --color-muted-foreground: #475569;
+  --color-border: #E2E8F0;
+  --color-gridline: #CBD5E1;
+  --color-input-border: #64748B;
+
+  --color-destructive: #DC2626;
+  --color-on-destructive: #FFFFFF;
+  --color-success: #15803D;
+  --color-on-success: #FFFFFF;
+  --color-warning: #B45309;
+  --color-on-warning: #FFFFFF;
+  --color-ring: #0F766E;
+
+  /* Active Cell & Selection */
+  --color-selection-ring: #0F766E;
+  --color-selection-fill: rgba(15, 118, 110, 0.10);
+
+  /* 6 Formula Dependency Reference Colors (Light) */
+  --color-ref-1: #2563EB;
+  --color-ref-2: #DC2626;
+  --color-ref-3: #7C3AED;
+  --color-ref-4: #0F766E;
+  --color-ref-5: #C2410C;
+  --color-ref-6: #DB2777;
+
+  /* shadcn/ui Semantic Bridge */
+  --background: var(--color-background);
+  --foreground: var(--color-foreground);
+  --card: var(--color-card);
+  --card-foreground: var(--color-card-foreground);
+  --popover: var(--color-card);
+  --popover-foreground: var(--color-card-foreground);
+  --primary: var(--color-primary);
+  --primary-foreground: var(--color-on-primary);
+  --secondary: var(--color-muted);
+  --secondary-foreground: var(--color-foreground);
+  --muted: var(--color-muted);
+  --muted-foreground: var(--color-muted-foreground);
+  --accent: var(--color-muted);
+  --accent-foreground: var(--color-foreground);
+  --destructive: var(--color-destructive);
+  --destructive-foreground: var(--color-on-destructive);
+  --border: var(--color-border);
+  --input: var(--color-input-border);
+  --ring: var(--color-ring);
+}
+
+/* === SEMANTIC DARK MODE ("Slate/OLED Studio") === */
+.dark {
+  --color-primary: #2DD4BF;          /* 7.77:1 with #042F2E */
+  --color-on-primary: #042F2E;
+  --color-primary-bright: #14B8A6;
+  --color-on-primary-bright: #042F2E;
+  --color-secondary: #14B8A6;
+  --color-on-secondary: #042F2E;
+  --color-accent: #FB923C;           /* 7.73:1 with #1C1917 */
+  --color-on-accent: #1C1917;
+  --color-accent-soft: #EA580C;
+  --color-on-accent-soft: #FFFFFF;
+
+  --color-background: #020617;
+  --color-sheet-surface: #0B1120;
+  --color-header-surface: #0F172A;
+  --color-foreground: #F8FAFC;
+  --color-card: #0F172A;
+  --color-card-foreground: #F8FAFC;
+  --color-muted: #1E293B;
+  --color-muted-foreground: #94A3B8;
+  --color-border: #334155;
+  --color-gridline: #1E293B;
+  --color-input-border: #64748B;
+
+  --color-destructive: #F87171;
+  --color-on-destructive: #450A0A;
+  --color-success: #4ADE80;
+  --color-on-success: #052E16;
+  --color-warning: #FBBF24;
+  --color-on-warning: #451A03;
+  --color-ring: #2DD4BF;
+
+  /* Active Cell & Selection */
+  --color-selection-ring: #2DD4BF;
+  --color-selection-fill: rgba(45, 212, 191, 0.14);
+
+  /* 6 Formula Dependency Reference Colors (Dark) */
+  --color-ref-1: #60A5FA;
+  --color-ref-2: #F87171;
+  --color-ref-3: #A78BFA;
+  --color-ref-4: #2DD4BF;
+  --color-ref-5: #FB923C;
+  --color-ref-6: #F472B6;
+}

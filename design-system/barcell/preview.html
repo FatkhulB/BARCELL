@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Barcell Design System Preview — Precision Studio x Tactile Mastery</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="./tokens.css">
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: var(--font-body);
+      background: var(--color-background);
+      color: var(--color-foreground);
+      line-height: 1.5;
+    }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
+    header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; border-bottom: 1px solid var(--color-border); padding-bottom: 1.25rem; margin-bottom: 2rem; }
+    .btn { font: inherit; font-weight: 600; padding: 0.55rem 1rem; border-radius: var(--radius-md); border: 1px solid var(--color-border); cursor: pointer; background: var(--color-card); color: var(--color-foreground); }
+    .btn-primary { background: var(--color-primary); color: var(--color-on-primary); border-color: transparent; }
+    .btn-accent { background: var(--color-accent); color: var(--color-on-accent); border-color: transparent; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 1rem; }
+    .card { background: var(--color-card); border: 1px solid var(--color-border); border-radius: var(--radius-lg); padding: 1rem; }
+    .swatch { height: 48px; border-radius: var(--radius-md); border: 1px solid var(--color-border); margin-bottom: 0.5rem; }
+    .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: 0.85rem; }
+    table { width: 100%; border-collapse: collapse; background: var(--color-sheet-surface); font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: 0.85rem; }
+    th, td { border: 1px solid var(--color-gridline); padding: 6px 10px; text-align: left; }
+    th { background: var(--color-header-surface); color: var(--color-muted-foreground); font-weight: 600; }
+    .active-cell { outline: 2px solid var(--color-selection-ring); outline-offset: -2px; background: var(--color-selection-fill); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <div class="mono" style="color:var(--color-primary);font-weight:600">BARCELL DESIGN SYSTEM v2.0</div>
+        <h1 style="margin:0.25rem 0 0">Precision Studio × Tactile Mastery</h1>
+      </div>
+      <div style="display:flex;gap:0.5rem">
+        <button class="btn" onclick="document.documentElement.classList.toggle('dark')">Toggle Light / Dark</button>
+        <button class="btn btn-primary">Mulai Bootcamp</button>
+        <button class="btn btn-accent">Shortcut Dojo</button>
+      </div>
+    </header>
+
+    <section class="card" style="margin-bottom:1.5rem">
+      <h2 style="margin-top:0">Formula Reference Slots (Color + Dash Pattern + Numeric Badge)</h2>
+      <div class="grid">
+        <div class="card"><div class="swatch" style="background:var(--color-ref-1)"></div><strong>[1] Ref 1</strong><div class="mono">Solid • --color-ref-1</div></div>
+        <div class="card"><div class="swatch" style="background:var(--color-ref-2)"></div><strong>[2] Ref 2</strong><div class="mono">Dash 6 3 • --color-ref-2</div></div>
+        <div class="card"><div class="swatch" style="background:var(--color-ref-3)"></div><strong>[3] Ref 3</strong><div class="mono">Dot 2 2 • --color-ref-3</div></div>
+        <div class="card"><div class="swatch" style="background:var(--color-ref-4)"></div><strong>[4] Ref 4</strong><div class="mono">Dash-Dot • --color-ref-4</div></div>
+        <div class="card"><div class="swatch" style="background:var(--color-ref-5)"></div><strong>[5] Ref 5</strong><div class="mono">Short Dash • --color-ref-5</div></div>
+        <div class="card"><div class="swatch" style="background:var(--color-ref-6)"></div><strong>[6] Ref 6</strong><div class="mono">Long-Dot • --color-ref-6</div></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2 style="margin-top:0">Spreadsheet Paper Grid Specimen</h2>
+      <table>
+        <thead><tr><th></th><th>A</th><th>B</th><th>C</th><th>D</th></tr></thead>
+        <tbody>
+          <tr><th>1</th><td>Produk</td><td>Qty</td><td>Harga</td><td>Total</td></tr>
+          <tr><th>2</th><td>Kopi Arabika</td><td style="border:2px solid var(--color-ref-1)">12</td><td style="border:2px dashed var(--color-ref-2)">28.000</td><td class="active-cell">=B2*C2 → 336.000</td></tr>
+        </tbody>
+      </table>
+    </section>
+  </div>
+</body>
+</html>
