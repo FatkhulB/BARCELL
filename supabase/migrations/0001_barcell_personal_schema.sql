@@ -1,6 +1,6 @@
 -- Barcell Personal Bootcamp & Cloud Sync Schema (Opsi B)
 -- Zero commercial billing / subscription / B2B tables.
--- Run this script once in your personal Supabase SQL Editor.
+-- Safe to run idempotently in your personal Supabase SQL Editor on fresh or existing databases.
 
 create extension if not exists "pgcrypto";
 
@@ -121,21 +121,30 @@ alter table public.dojo_records enable row level security;
 alter table public.daily_activity_log enable row level security;
 alter table public.mock_exam_sessions enable row level security;
 
+drop policy if exists "barcell_own_user" on public.users;
 create policy "barcell_own_user" on public.users
   for all using (auth.uid() = id) with check (auth.uid() = id);
+drop policy if exists "barcell_own_sync_logs" on public.sync_logs;
 create policy "barcell_own_sync_logs" on public.sync_logs
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+drop policy if exists "barcell_own_progress" on public.user_mission_progress;
 create policy "barcell_own_progress" on public.user_mission_progress
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+drop policy if exists "barcell_own_attempts" on public.mission_attempts;
 create policy "barcell_own_attempts" on public.mission_attempts
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+drop policy if exists "barcell_own_fsrs" on public.spaced_repetition_items;
 create policy "barcell_own_fsrs" on public.spaced_repetition_items
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+drop policy if exists "barcell_own_workbooks" on public.saved_workbooks;
 create policy "barcell_own_workbooks" on public.saved_workbooks
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+drop policy if exists "barcell_own_dojo" on public.dojo_records;
 create policy "barcell_own_dojo" on public.dojo_records
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+drop policy if exists "barcell_own_activity" on public.daily_activity_log;
 create policy "barcell_own_activity" on public.daily_activity_log
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+drop policy if exists "barcell_own_mock_exams" on public.mock_exam_sessions;
 create policy "barcell_own_mock_exams" on public.mock_exam_sessions
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);

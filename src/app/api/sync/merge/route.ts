@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import type { UserPreferences } from "@/lib/engine/types";
 import {
   mergeLocalAndCloudState,
   parseIsoTimestampMs,
@@ -9,6 +10,10 @@ import {
   createServerSupabaseClient,
   isServerSupabaseConfigured,
 } from "@/lib/supabase/server";
+
+type ServerSupabaseClient = NonNullable<
+  Awaited<ReturnType<typeof createServerSupabaseClient>>
+>;
 
 const syncRequestSchema = z.object({
   clientSyncId: z.string().min(4).max(128),
@@ -44,9 +49,156 @@ const syncRequestSchema = z.object({
   }),
 });
 
+async function loadCloudBundle(
+  supabase: ServerSupabaseClient,
+  userId: string,
+  fallbackPreferences: UserPreferences
+): Promise<
+  | {
+      ok: true;
+      cloudBundle: SyncStateBundle;
+      activeWorkbookIdByMission: Map<string, string>;
+    }
+  | { ok: false; errorMessage: string }
+> {
+  const [userRes, progRes, wbRes, drillRes, dojoRes, actRes] = await Promise.all([
+    supabase.from("users").select("*").eq("id", userId).maybeSingle(),
+    supabase.from("user_mission_progress").select("*").eq("user_id", userId),
+    supabase
+      .from("saved_workbooks")
+      .select("*")
+      .eq("user_id", userId)
+      .eq("is_conflict_archive", false),
+    supabase.from("spaced_repetition_items").select("*").eq("user_id", userId),
+    supabase.from("dojo_records").select("*").eq("user_id", userId),
+    supabase.from("daily_activity_log").select("*").eq("user_id", userId),
+  ]);
+
+  const readErr =
+    userRes.error ||
+    progRes.error ||
+    wbRes.error ||
+    drillRes.error ||
+    dojoRes.error ||
+    actRes.error;
+  if (readErr) {
+    return { ok: false, errorMessage: readErr.message };
+  }
+
+  const activeWorkbookIdByMission = new Map<string, string>();
+  for (const w of wbRes.data ?? []) {
+    if (w.mission_id && w.id) {
+      activeWorkbookIdByMission.set(w.mission_id, w.id);
+    }
+  }
+
+  const cloudUser = userRes.data;
+  const rawCloudPrefsTs =
+    cloudUser?.preferences_updated_at instanceof Date
+      ? cloudUser.preferences_updated_at.toISOString()
+      : typeof cloudUser?.preferences_updated_at === "string"
+        ? cloudUser.preferences_updated_at
+        : null;
+  const cloudPrefsMs = parseIsoTimestampMs(rawCloudPrefsTs);
+  const cloudPrefsUpdatedAt =
+    cloudPrefsMs !== null ? new Date(cloudPrefsMs).toISOString() : undefined;
+
+  const cloudBundle: SyncStateBundle = {
+    progress: Object.fromEntries(
+      (progRes.data ?? []).map((r) => [
+        r.mission_id,
+        {
+          missionId: r.mission_id,
+          bestStars: r.best_stars,
+          bestEfficiencyScore: r.best_efficiency_score,
+          attemptsCount: r.attempts_count,
+          firstCompletedAt: r.first_completed_at ?? undefined,
+          lastAttemptAt: r.last_attempt_at,
+        },
+      ])
+    ),
+    workbooks: Object.fromEntries(
+      (wbRes.data ?? []).map((w) => [
+        w.mission_id,
+        {
+          missionId: w.mission_id,
+          snapshot: w.snapshot_json,
+          snapshotHash: w.snapshot_hash,
+          updatedAt: w.updated_at,
+        },
+      ])
+    ),
+    drillItems: Object.fromEntries(
+      (drillRes.data ?? []).map((d) => [
+        d.concept_key,
+        {
+          conceptKey: d.concept_key,
+          stability: d.stability,
+          intervalDays: d.interval_days,
+          nextReviewAt: d.next_review_at,
+          lastQuality: d.last_quality,
+          reviewCount: d.review_count,
+        },
+      ])
+    ),
+    dojoRecords: Object.fromEntries(
+      (dojoRes.data ?? []).map((r) => [
+        r.arena_slug,
+        {
+          arenaSlug: r.arena_slug,
+          bestScore: r.best_score,
+          bestCombo: r.best_combo,
+          bestTimeMs: r.best_time_ms,
+          accuracyPct: r.accuracy_pct,
+          updatedAt: r.updated_at,
+        },
+      ])
+    ),
+    activityLog: Object.fromEntries(
+      (actRes.data ?? []).map((a) => [
+        a.date_key,
+        {
+          dateKey: a.date_key,
+          xpEarned: a.xp_earned,
+          sessionsCount: a.sessions_count,
+        },
+      ])
+    ),
+    preferences: cloudUser
+      ? {
+          argSeparator: cloudUser.arg_separator === "," ? "," : ";",
+          osKeymap: cloudUser.os_keymap === "win" ? "win" : "mac",
+          theme:
+            cloudUser.theme === "dark" || cloudUser.theme === "system"
+              ? cloudUser.theme
+              : "light",
+          audioEnabled: Boolean(cloudUser.audio_enabled),
+          reducedMotion: Boolean(cloudUser.reduced_motion),
+          displayName:
+            typeof cloudUser.display_name === "string"
+              ? cloudUser.display_name
+              : fallbackPreferences.displayName,
+          ...(cloudPrefsUpdatedAt ? { updatedAt: cloudPrefsUpdatedAt } : {}),
+        }
+      : fallbackPreferences,
+    processedSyncIds: [],
+  };
+
+  return { ok: true, cloudBundle, activeWorkbookIdByMission };
+}
+
 export async function POST(req: Request) {
   try {
-    const json = await req.json();
+    let json: unknown;
+    try {
+      json = await req.json();
+    } catch {
+      return NextResponse.json(
+        { error: "Payload JSON sinkronisasi tidak valid" },
+        { status: 400 }
+      );
+    }
+
     const parsed = syncRequestSchema.safeParse(json);
     if (!parsed.success) {
       return NextResponse.json(
@@ -81,142 +233,38 @@ export async function POST(req: Request) {
     }
 
     // 1. Idempotency Gate
-    const { data: existingLog } = await supabase
+    const { data: existingLog, error: syncLogErr } = await supabase
       .from("sync_logs")
       .select("summary_json")
       .eq("client_sync_id", clientSyncId)
       .eq("user_id", user.id)
       .maybeSingle();
 
-    if (existingLog?.summary_json) {
-      return NextResponse.json({
-        ok: true,
-        summary: { ...existingLog.summary_json, idempotentReplay: true },
-      });
-    }
-
-    // 2. Fetch existing personal cloud state
-    const [userRes, progRes, wbRes, drillRes, dojoRes, actRes] = await Promise.all([
-      supabase.from("users").select("*").eq("id", user.id).maybeSingle(),
-      supabase.from("user_mission_progress").select("*").eq("user_id", user.id),
-      supabase
-        .from("saved_workbooks")
-        .select("*")
-        .eq("user_id", user.id)
-        .eq("is_conflict_archive", false),
-      supabase.from("spaced_repetition_items").select("*").eq("user_id", user.id),
-      supabase.from("dojo_records").select("*").eq("user_id", user.id),
-      supabase.from("daily_activity_log").select("*").eq("user_id", user.id),
-    ]);
-
-    const readErr =
-      userRes.error ||
-      progRes.error ||
-      wbRes.error ||
-      drillRes.error ||
-      dojoRes.error ||
-      actRes.error;
-    if (readErr) {
+    if (syncLogErr) {
       return NextResponse.json(
-        { error: `Gagal membaca data cloud: ${readErr.message}` },
+        { error: `Gagal memeriksa riwayat sinkronisasi: ${syncLogErr.message}` },
         { status: 500 }
       );
     }
 
-    const activeWorkbookIdByMission = new Map<string, string>();
-    for (const w of wbRes.data ?? []) {
-      if (w.mission_id && w.id) {
-        activeWorkbookIdByMission.set(w.mission_id, w.id);
-      }
+    // 2. Fetch existing personal cloud state (needed for both merge and idempotent replay hydration)
+    const cloudLoad = await loadCloudBundle(supabase, user.id, bundle.preferences);
+    if (!cloudLoad.ok) {
+      return NextResponse.json(
+        { error: `Gagal membaca data cloud: ${cloudLoad.errorMessage}` },
+        { status: 500 }
+      );
     }
 
-    const cloudUser = userRes.data;
-    const rawCloudPrefsTs =
-      cloudUser?.preferences_updated_at instanceof Date
-        ? cloudUser.preferences_updated_at.toISOString()
-        : typeof cloudUser?.preferences_updated_at === "string"
-          ? cloudUser.preferences_updated_at
-          : null;
-    const cloudPrefsMs = parseIsoTimestampMs(rawCloudPrefsTs);
-    const cloudPrefsUpdatedAt =
-      cloudPrefsMs !== null ? new Date(cloudPrefsMs).toISOString() : undefined;
-    const cloudBundle: SyncStateBundle = {
-      progress: Object.fromEntries(
-        (progRes.data ?? []).map((r) => [
-          r.mission_id,
-          {
-            missionId: r.mission_id,
-            bestStars: r.best_stars,
-            bestEfficiencyScore: r.best_efficiency_score,
-            attemptsCount: r.attempts_count,
-            firstCompletedAt: r.first_completed_at ?? undefined,
-            lastAttemptAt: r.last_attempt_at,
-          },
-        ])
-      ),
-      workbooks: Object.fromEntries(
-        (wbRes.data ?? []).map((w) => [
-          w.mission_id,
-          {
-            missionId: w.mission_id,
-            snapshot: w.snapshot_json,
-            snapshotHash: w.snapshot_hash,
-            updatedAt: w.updated_at,
-          },
-        ])
-      ),
-      drillItems: Object.fromEntries(
-        (drillRes.data ?? []).map((d) => [
-          d.concept_key,
-          {
-            conceptKey: d.concept_key,
-            stability: d.stability,
-            intervalDays: d.interval_days,
-            nextReviewAt: d.next_review_at,
-            lastQuality: d.last_quality,
-            reviewCount: d.review_count,
-          },
-        ])
-      ),
-      dojoRecords: Object.fromEntries(
-        (dojoRes.data ?? []).map((r) => [
-          r.arena_slug,
-          {
-            arenaSlug: r.arena_slug,
-            bestScore: r.best_score,
-            bestCombo: r.best_combo,
-            bestTimeMs: r.best_time_ms,
-            accuracyPct: r.accuracy_pct,
-            updatedAt: r.updated_at,
-          },
-        ])
-      ),
-      activityLog: Object.fromEntries(
-        (actRes.data ?? []).map((a) => [
-          a.date_key,
-          {
-            dateKey: a.date_key,
-            xpEarned: a.xp_earned,
-            sessionsCount: a.sessions_count,
-          },
-        ])
-      ),
-      preferences: cloudUser
-        ? {
-            argSeparator: cloudUser.arg_separator === "," ? "," : ";",
-            osKeymap: cloudUser.os_keymap === "win" ? "win" : "mac",
-            theme:
-              cloudUser.theme === "dark" || cloudUser.theme === "system"
-                ? cloudUser.theme
-                : "light",
-            audioEnabled: Boolean(cloudUser.audio_enabled),
-            reducedMotion: Boolean(cloudUser.reduced_motion),
-            displayName: cloudUser.display_name || bundle.preferences.displayName,
-            ...(cloudPrefsUpdatedAt ? { updatedAt: cloudPrefsUpdatedAt } : {}),
-          }
-        : bundle.preferences,
-      processedSyncIds: [],
-    };
+    if (existingLog?.summary_json) {
+      return NextResponse.json({
+        ok: true,
+        summary: { ...existingLog.summary_json, idempotentReplay: true },
+        merged: cloudLoad.cloudBundle,
+      });
+    }
+
+    const { cloudBundle, activeWorkbookIdByMission } = cloudLoad;
 
     const mergeResult = mergeLocalAndCloudState(
       bundle as SyncStateBundle,

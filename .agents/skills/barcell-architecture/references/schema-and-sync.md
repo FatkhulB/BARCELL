@@ -30,7 +30,7 @@ Dexie database `barcell_sandbox_v1`:
 
 ## 3. Idempotent Guest-to-Cloud Merge (`POST /api/sync/merge`)
 
-1. Check `sync_logs` for `client_sync_id`; if already present, return cached `summary_json` immediately (`HTTP 200`).
+1. Check `sync_logs` for `client_sync_id`; if already present, return cached `summary_json` + current authoritative cloud `merged` bundle immediately (`HTTP 200`, 0 writes) so fresh devices retrying dropped responses still hydrate.
 2. Merge deterministically:
    - **Progress:** `best_stars = max(cloud.best_stars, local.best_stars)`, `attempts_count = max(cloud.attempts_count, local.attempts_count)`.
    - **XP & Streak:** Deduplicate attempts by `local_attempt_id`, compute XP from max stars per mission (`10 * best_stars`, `2×` Boss) + unique activity log entries, compute current & longest streaks from union of dates with `xpEarned >= 15`.

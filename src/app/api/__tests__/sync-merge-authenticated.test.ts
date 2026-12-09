@@ -1,4 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { StoredPreferenceRow } from "@/lib/storage/dexie-db";
+import {
+  applyPreferencePatch,
+  executeCloudSyncRequest,
+  hydrateOrInitPreferences,
+  type SyncPersistenceAdapter,
+} from "@/lib/storage/store";
+import type { UserPreferences } from "@/lib/engine/types";
 
 interface TableWriteRecord {
   table: string;
@@ -11,6 +19,8 @@ const mockState = {
   configured: true,
   user: { id: "user-uuid-1", email: "fatkhul@barcell.dev" } as { id: string; email: string } | null,
   existingSyncLog: null as { summary_json: Record<string, unknown> } | null,
+  syncLogsById: new Map<string, { summary_json: Record<string, unknown> }>(),
+  applyWritesToCloud: false,
   cloudRows: {
     users: null as Record<string, unknown> | null,
     user_mission_progress: [] as Array<Record<string, unknown>>,
@@ -20,6 +30,7 @@ const mockState = {
     daily_activity_log: [] as Array<Record<string, unknown>>,
   },
   failOnTable: null as string | null,
+  failOnReadTable: null as string | null,
   writes: [] as TableWriteRecord[],
 };
 
@@ -40,7 +51,14 @@ function makeFakeSupabase() {
               return chain;
             },
             async maybeSingle() {
+              if (mockState.failOnReadTable === table) {
+                return { data: null, error: { message: `simulated ${table} read failure` } };
+              }
               if (table === "sync_logs") {
+                const syncIdFilter = filters.find((f) => f.col === "client_sync_id")?.val;
+                if (typeof syncIdFilter === "string" && mockState.syncLogsById.has(syncIdFilter)) {
+                  return { data: mockState.syncLogsById.get(syncIdFilter) ?? null, error: null };
+                }
                 return { data: mockState.existingSyncLog, error: null };
               }
               if (table === "users") {
@@ -48,7 +66,16 @@ function makeFakeSupabase() {
               }
               return { data: null, error: null };
             },
-            then(resolve: (value: { data: unknown; error: null }) => void) {
+            then(
+              resolve: (value: {
+                data: unknown;
+                error: { message: string } | null;
+              }) => void
+            ) {
+              if (mockState.failOnReadTable === table) {
+                resolve({ data: null, error: { message: `simulated ${table} read failure` } });
+                return;
+              }
               const rows =
                 mockState.cloudRows[table as keyof typeof mockState.cloudRows] ?? [];
               resolve({ data: rows, error: null });
@@ -61,12 +88,21 @@ function makeFakeSupabase() {
           if (mockState.failOnTable === table) {
             return { error: { message: `simulated ${table} upsert failure` } };
           }
+          if (mockState.applyWritesToCloud && table === "users" && payload && typeof payload === "object") {
+            mockState.cloudRows.users = { ...(payload as Record<string, unknown>) };
+          }
           return { error: null };
         },
         async insert(payload: unknown) {
           mockState.writes.push({ table, op: "insert", payload });
           if (mockState.failOnTable === table) {
             return { error: { message: `simulated ${table} insert failure` } };
+          }
+          if (mockState.applyWritesToCloud && table === "sync_logs" && payload && typeof payload === "object") {
+            const row = payload as { client_sync_id?: string; summary_json?: Record<string, unknown> };
+            if (row.client_sync_id && row.summary_json) {
+              mockState.syncLogsById.set(row.client_sync_id, { summary_json: row.summary_json });
+            }
           }
           return { error: null };
         },
@@ -103,7 +139,10 @@ describe("POST /api/sync/merge (Authenticated Personal Supabase Path)", () => {
     mockState.configured = true;
     mockState.user = { id: "user-uuid-1", email: "fatkhul@barcell.dev" };
     mockState.existingSyncLog = null;
+    mockState.syncLogsById = new Map();
+    mockState.applyWritesToCloud = false;
     mockState.failOnTable = null;
+    mockState.failOnReadTable = null;
     mockState.writes = [];
     mockState.cloudRows = {
       users: {
@@ -495,5 +534,358 @@ describe("POST /api/sync/merge (Authenticated Personal Supabase Path)", () => {
       })
     );
     expect(invalidTsRes.status).toBe(400);
+
+    // Impossible calendar dates and malformed JSON must also return 400 (never silently roll over or 500)
+    const impossibleDateRes = await postSyncMerge(
+      new Request("http://localhost/api/sync/merge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          clientSyncId: "sync-impossible-date",
+          bundle: {
+            progress: {},
+            workbooks: {},
+            drillItems: {},
+            dojoRecords: {},
+            activityLog: {},
+            preferences: {
+              argSeparator: ";",
+              osKeymap: "mac",
+              theme: "light",
+              audioEnabled: false,
+              reducedMotion: false,
+              displayName: "Fatkhul Barri",
+              updatedAt: "2026-02-31T10:00:00Z",
+            },
+          },
+        }),
+      })
+    );
+    expect(impossibleDateRes.status).toBe(400);
+
+    const malformedJsonRes = await postSyncMerge(
+      new Request("http://localhost/api/sync/merge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{not-valid-json",
+      })
+    );
+    expect(malformedJsonRes.status).toBe(400);
+  });
+
+  it("preserves intentionally empty cloud display_name, propagates sync_logs read errors, and returns merged cloud state on idempotent replay", async () => {
+    mockState.cloudRows.users = {
+      id: "user-uuid-1",
+      email: "fatkhul@barcell.dev",
+      display_name: "",
+      arg_separator: ",",
+      os_keymap: "win",
+      theme: "dark",
+      audio_enabled: true,
+      reduced_motion: false,
+      preferences_updated_at: "2026-12-08T10:00:00Z",
+    };
+
+    const emptyNameRes = await postSyncMerge(
+      new Request("http://localhost/api/sync/merge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          clientSyncId: "sync-empty-display-name",
+          bundle: {
+            progress: {},
+            workbooks: {},
+            drillItems: {},
+            dojoRecords: {},
+            activityLog: {},
+            preferences: {
+              argSeparator: ";",
+              osKeymap: "mac",
+              theme: "light",
+              audioEnabled: false,
+              reducedMotion: false,
+              displayName: "Fatkhul Barri",
+            },
+          },
+        }),
+      })
+    );
+    expect(emptyNameRes.status).toBe(200);
+    const emptyNameData = await emptyNameRes.json();
+    expect(emptyNameData.merged.preferences.displayName).toBe("");
+
+    // sync_logs query errors must return 500 instead of silently falling through
+    mockState.failOnReadTable = "sync_logs";
+    const logErrRes = await postSyncMerge(
+      new Request("http://localhost/api/sync/merge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(makePayload()),
+      })
+    );
+    expect(logErrRes.status).toBe(500);
+    mockState.failOnReadTable = null;
+
+    // Idempotent replay must perform 0 writes AND include merged cloud state for fresh-device hydration
+    mockState.writes = [];
+    mockState.existingSyncLog = {
+      summary_json: { clientSyncId: "sync-replay-with-merged", xpTotal: 40 },
+    };
+    const replayRes = await postSyncMerge(
+      new Request("http://localhost/api/sync/merge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          clientSyncId: "sync-replay-with-merged",
+          bundle: {
+            progress: {},
+            workbooks: {},
+            drillItems: {},
+            dojoRecords: {},
+            activityLog: {},
+            preferences: {
+              argSeparator: ";",
+              osKeymap: "mac",
+              theme: "light",
+              audioEnabled: false,
+              reducedMotion: false,
+              displayName: "Fatkhul Barri",
+            },
+          },
+        }),
+      })
+    );
+    expect(replayRes.status).toBe(200);
+    const replayData = await replayRes.json();
+    expect(replayData.summary.idempotentReplay).toBe(true);
+    expect(replayData.merged.preferences).toEqual({
+      argSeparator: ",",
+      osKeymap: "win",
+      theme: "dark",
+      audioEnabled: true,
+      reducedMotion: false,
+      displayName: "",
+      updatedAt: "2026-12-08T10:00:00.000Z",
+    });
+    expect(mockState.writes).toHaveLength(0);
+  });
+
+  it("end-to-end multi-device Dexie + store sync preserves cloud prefs on fresh Device B, survives clock-skew edits, protects in-flight edits, and hydrates on replay", async () => {
+    mockState.applyWritesToCloud = true;
+    mockState.cloudRows.users = null;
+
+    function createInMemoryDeviceDb() {
+      let prefRow: StoredPreferenceRow | undefined;
+      const adapter: SyncPersistenceAdapter & {
+        preferences: {
+          get(id: string): Promise<StoredPreferenceRow | undefined>;
+          put(row: StoredPreferenceRow): Promise<void>;
+        };
+      } = {
+        progress: { async bulkPut() {} },
+        workbooks: { async bulkPut() {} },
+        drillItems: { async bulkPut() {} },
+        dojoRecords: { async bulkPut() {} },
+        activityLog: { async bulkPut() {} },
+        preferences: {
+          async get(id: string) {
+            return id === "me" ? prefRow : undefined;
+          },
+          async put(row: StoredPreferenceRow) {
+            prefRow = { ...row };
+          },
+        },
+      };
+      return {
+        adapter,
+        readPrefRow: () => prefRow,
+      };
+    }
+
+    const routeFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? `http://localhost${input}` : input.toString();
+      return postSyncMerge(new Request(url, init));
+    };
+
+    // 1. Device A (macOS) starts fresh, customizes preferences, and syncs to cloud
+    const devA = createInMemoryDeviceDb();
+    let prefsA: UserPreferences = await hydrateOrInitPreferences(devA.adapter.preferences, "MacIntel");
+    expect(prefsA.updatedAt).toBeUndefined();
+    prefsA = applyPreferencePatch(
+      prefsA,
+      { theme: "dark", argSeparator: ",", displayName: "Fatkhul Studio" },
+      "2026-12-09T12:00:05.000Z"
+    );
+    await devA.adapter.preferences.put({ id: "me", ...prefsA });
+
+    const syncA = await executeCloudSyncRequest({
+      clientSyncId: "e2e-dev-a-1",
+      bundle: {
+        progress: {},
+        workbooks: {},
+        drillItems: {},
+        dojoRecords: {},
+        activityLog: {},
+        preferences: prefsA,
+      },
+      getLatestPreferences: () => prefsA,
+      db: devA.adapter,
+      fetchImpl: routeFetch,
+    });
+    expect(syncA.mode).toBe("synced");
+    expect(mockState.cloudRows.users).toMatchObject({
+      theme: "dark",
+      arg_separator: ",",
+      display_name: "Fatkhul Studio",
+      preferences_updated_at: "2026-12-09T12:00:05.000Z",
+    });
+
+    // 2. Fresh Device B (Windows) initializes untouched defaults & signs in -> cloud prefs win and hydrate Device B's Dexie
+    const devB = createInMemoryDeviceDb();
+    let prefsB = await hydrateOrInitPreferences(devB.adapter.preferences, "Win32");
+    expect(prefsB.osKeymap).toBe("win");
+    expect(prefsB.updatedAt).toBeUndefined();
+
+    const syncB1 = await executeCloudSyncRequest({
+      clientSyncId: "e2e-dev-b-1",
+      bundle: {
+        progress: {},
+        workbooks: {},
+        drillItems: {},
+        dojoRecords: {},
+        activityLog: {},
+        preferences: prefsB,
+      },
+      getLatestPreferences: () => prefsB,
+      db: devB.adapter,
+      fetchImpl: routeFetch,
+    });
+    expect(syncB1.mode).toBe("synced");
+    if (syncB1.mode === "synced" && syncB1.resolvedPreferences) {
+      prefsB = syncB1.resolvedPreferences;
+    }
+    expect(prefsB).toEqual({
+      argSeparator: ",",
+      osKeymap: "mac",
+      theme: "dark",
+      audioEnabled: false,
+      reducedMotion: false,
+      displayName: "Fatkhul Studio",
+      updatedAt: "2026-12-09T12:00:05.000Z",
+    });
+    expect(devB.readPrefRow()).toMatchObject({
+      theme: "dark",
+      argSeparator: ",",
+      displayName: "Fatkhul Studio",
+      updatedAt: "2026-12-09T12:00:05.000Z",
+    });
+    // Cloud was NOT overwritten by fresh Device B
+    expect(mockState.cloudRows.users).toMatchObject({
+      theme: "dark",
+      arg_separator: ",",
+      os_keymap: "mac",
+      preferences_updated_at: "2026-12-09T12:00:05.000Z",
+    });
+
+    // 3. Device B edits theme back to "light" while local clock is 5s behind Device A -> monotonic bump ensures Device B wins
+    prefsB = applyPreferencePatch(prefsB, { theme: "light" }, "2026-12-09T12:00:00.000Z");
+    expect(prefsB.updatedAt).toBe("2026-12-09T12:00:05.001Z");
+    await devB.adapter.preferences.put({ id: "me", ...prefsB });
+
+    const syncB2 = await executeCloudSyncRequest({
+      clientSyncId: "e2e-dev-b-2",
+      bundle: {
+        progress: {},
+        workbooks: {},
+        drillItems: {},
+        dojoRecords: {},
+        activityLog: {},
+        preferences: prefsB,
+      },
+      getLatestPreferences: () => prefsB,
+      db: devB.adapter,
+      fetchImpl: routeFetch,
+    });
+    expect(syncB2.mode).toBe("synced");
+    expect(mockState.cloudRows.users).toMatchObject({
+      theme: "light",
+      preferences_updated_at: "2026-12-09T12:00:05.001Z",
+    });
+
+    // 4. In-flight edit protection on Device B: user toggles audioEnabled while sync is in-flight
+    const snapshotBeforeEdit = { ...prefsB };
+    const syncBInFlight = await executeCloudSyncRequest({
+      clientSyncId: "e2e-dev-b-3",
+      bundle: {
+        progress: {},
+        workbooks: {},
+        drillItems: {},
+        dojoRecords: {},
+        activityLog: {},
+        preferences: snapshotBeforeEdit,
+      },
+      getLatestPreferences: () => prefsB,
+      db: devB.adapter,
+      fetchImpl: async (input, init) => {
+        // Simulate user editing locally BEFORE server responds
+        prefsB = applyPreferencePatch(prefsB, { audioEnabled: true }, "2026-12-09T12:00:10.000Z");
+        await devB.adapter.preferences.put({ id: "me", ...prefsB });
+        return routeFetch(input, init);
+      },
+    });
+    expect(syncBInFlight.mode).toBe("synced");
+    if (syncBInFlight.mode === "synced") {
+      expect(syncBInFlight.resolvedPreferences?.audioEnabled).toBe(true);
+      expect(syncBInFlight.resolvedPreferences?.updatedAt).toBe("2026-12-09T12:00:10.000Z");
+    }
+    expect(devB.readPrefRow()?.audioEnabled).toBe(true);
+
+    // 5. Fresh Device C retries dropped response with identical clientSyncId -> idempotent replay hydrates cloud prefs
+    const devC = createInMemoryDeviceDb();
+    let prefsC = await hydrateOrInitPreferences(devC.adapter.preferences, "Win32");
+    // Simulate first call reached server & recorded sync_log, but response was dropped before reaching Device C
+    await routeFetch("/api/sync/merge", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        clientSyncId: "e2e-dev-c-dropped",
+        bundle: {
+          progress: {},
+          workbooks: {},
+          drillItems: {},
+          dojoRecords: {},
+          activityLog: {},
+          preferences: prefsC,
+        },
+      }),
+    });
+    mockState.writes = [];
+    const syncCRetry = await executeCloudSyncRequest({
+      clientSyncId: "e2e-dev-c-dropped",
+      bundle: {
+        progress: {},
+        workbooks: {},
+        drillItems: {},
+        dojoRecords: {},
+        activityLog: {},
+        preferences: prefsC,
+      },
+      getLatestPreferences: () => prefsC,
+      db: devC.adapter,
+      fetchImpl: routeFetch,
+    });
+    expect(syncCRetry.mode).toBe("synced");
+    if (syncCRetry.mode === "synced") {
+      expect(syncCRetry.summary?.idempotentReplay).toBe(true);
+      expect(syncCRetry.resolvedPreferences?.displayName).toBe("Fatkhul Studio");
+      expect(syncCRetry.resolvedPreferences?.argSeparator).toBe(",");
+      prefsC = syncCRetry.resolvedPreferences ?? prefsC;
+    }
+    expect(mockState.writes).toHaveLength(0);
+    expect(devC.readPrefRow()).toMatchObject({
+      displayName: "Fatkhul Studio",
+      argSeparator: ",",
+      theme: "light",
+    });
   });
 });

@@ -19,7 +19,7 @@ import { useBarcellStore } from "@/lib/storage/store";
 import { cn } from "@/lib/utils";
 
 export default function SettingsPage() {
-  const { theme, setTheme } = useTheme();
+  const { setTheme } = useTheme();
   const {
     preferences,
     updatePreferences,
@@ -183,7 +183,7 @@ export default function SettingsPage() {
                     }}
                     className={cn(
                       "h-9 rounded-lg border text-xs font-bold",
-                      theme === opt.val
+                      preferences.theme === opt.val
                         ? "border-[var(--color-primary)] bg-[var(--color-primary)] text-[var(--color-on-primary)]"
                         : "border-[var(--color-border)] bg-[var(--color-background)]"
                     )}
@@ -267,8 +267,9 @@ export default function SettingsPage() {
               <div className="flex gap-2">
                 <button
                   type="button"
+                  disabled={syncStatus === "syncing"}
                   onClick={() => triggerCloudSync()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3.5 py-2 text-xs font-bold text-[var(--color-on-primary)]"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3.5 py-2 text-xs font-bold text-[var(--color-on-primary)] disabled:opacity-60"
                 >
                   <RefreshCw className="h-3.5 w-3.5" />
                   <span>{syncStatus === "syncing" ? "Menyinkronkan..." : "Sinkronkan Sekarang"}</span>

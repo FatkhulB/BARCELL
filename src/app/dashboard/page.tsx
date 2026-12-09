@@ -91,8 +91,9 @@ export default function DashboardPage() {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            disabled={syncStatus === "syncing"}
             onClick={() => triggerCloudSync()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] px-3 py-2 text-xs font-semibold text-[var(--color-foreground)] hover:border-[var(--color-primary)]"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] px-3 py-2 text-xs font-semibold text-[var(--color-foreground)] hover:border-[var(--color-primary)] disabled:opacity-60"
           >
             {cloudUserEmail ? (
               <Cloud className="h-4 w-4 text-[var(--color-success)]" />

@@ -1,6 +1,14 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { MISSIONS } from "@/data/curriculum";
 import { scheduleFsrsReview, type DrillQuality, type FsrsItem } from "@/lib/engine/fsrs-lite";
 import {
@@ -9,8 +17,13 @@ import {
   computeStreaksFromActivity,
 } from "@/lib/engine/skill-radar";
 import type { SkillAxis, UserPreferences, WorkbookSnapshot } from "@/lib/engine/types";
-import { getBarcellDb, hashWorkbookSnapshot } from "./dexie-db";
 import {
+  getBarcellDb,
+  hashWorkbookSnapshot,
+  type StoredPreferenceRow,
+} from "./dexie-db";
+import {
+  mergePreferences,
   parseIsoTimestampMs,
   recomputeDeterministicXp,
   type LocalActivityDay,
@@ -91,18 +104,153 @@ export function sanitizePreferences(raw: Partial<UserPreferences>): UserPreferen
   };
 }
 
+export function detectFreshDevicePreferences(platformOrUa: string): UserPreferences {
+  const isMac = /mac|iphone|ipad/i.test(platformOrUa);
+  // Leave updatedAt undefined on auto-detected fresh-device defaults so first cloud sign-in never clobbers cloud preferences.
+  return {
+    ...DEFAULT_PREFERENCES,
+    osKeymap: isMac ? "mac" : "win",
+    argSeparator: ";", // default ';' for Indonesian workplace Excel realism
+  };
+}
+
 export function applyPreferencePatch(
   prev: UserPreferences,
   patch: Partial<UserPreferences>,
   nowIso: string = new Date().toISOString()
 ): UserPreferences {
-  const nextUpdatedAt =
-    parseIsoTimestampMs(patch.updatedAt) !== null ? patch.updatedAt : nowIso;
+  const explicitMs = parseIsoTimestampMs(patch.updatedAt);
+  let nextMs: number;
+  if (explicitMs !== null) {
+    nextMs = explicitMs;
+  } else {
+    const candidateMs = parseIsoTimestampMs(nowIso) ?? Date.now();
+    const prevMs = parseIsoTimestampMs(prev.updatedAt);
+    // Guarantee monotonic timestamp progression even under client clock skew or same-ms edits.
+    nextMs = prevMs !== null && candidateMs <= prevMs ? prevMs + 1 : candidateMs;
+  }
   return sanitizePreferences({
     ...prev,
     ...patch,
-    updatedAt: nextUpdatedAt,
+    updatedAt: new Date(nextMs).toISOString(),
   });
+}
+
+export function resolveSyncedPreferences(
+  currentLocal: UserPreferences,
+  serverMerged: Partial<UserPreferences>
+): UserPreferences {
+  return mergePreferences(currentLocal, sanitizePreferences(serverMerged));
+}
+
+export interface PreferenceStoreAdapter {
+  get(id: string): Promise<StoredPreferenceRow | undefined>;
+  put(row: StoredPreferenceRow): Promise<unknown>;
+}
+
+export async function hydrateOrInitPreferences(
+  prefStore: PreferenceStoreAdapter,
+  platformOrUa: string | null
+): Promise<UserPreferences> {
+  const existing = await prefStore.get("me");
+  if (existing) {
+    return sanitizePreferences(existing);
+  }
+  if (platformOrUa === null) {
+    return { ...DEFAULT_PREFERENCES };
+  }
+  const detected = detectFreshDevicePreferences(platformOrUa);
+  await prefStore.put({ id: "me", ...detected });
+  return detected;
+}
+
+export interface SyncPersistenceAdapter {
+  progress: { bulkPut(items: LocalMissionProgress[]): Promise<unknown> };
+  workbooks: { bulkPut(items: LocalWorkbookDraft[]): Promise<unknown> };
+  drillItems: { bulkPut(items: FsrsItem[]): Promise<unknown> };
+  dojoRecords: { bulkPut(items: LocalDojoRecord[]): Promise<unknown> };
+  activityLog: { bulkPut(items: LocalActivityDay[]): Promise<unknown> };
+  preferences: { put(row: StoredPreferenceRow): Promise<unknown> };
+}
+
+export type CloudSyncExecutionResult =
+  | { mode: "local_only"; message: string }
+  | {
+      mode: "synced";
+      summary?: {
+        missionsMerged?: number;
+        workbooksSynced?: number;
+        xpTotal?: number;
+        streakCurrent?: number;
+        idempotentReplay?: boolean;
+      };
+      merged?: SyncStateBundle;
+      resolvedPreferences?: UserPreferences;
+    };
+
+export async function executeCloudSyncRequest(args: {
+  clientSyncId: string;
+  bundle: SyncStateBundle;
+  getLatestPreferences: () => UserPreferences;
+  db?: SyncPersistenceAdapter | null;
+  fetchImpl?: typeof fetch;
+}): Promise<CloudSyncExecutionResult> {
+  const fetchFn = args.fetchImpl ?? fetch;
+  const res = await fetchFn("/api/sync/merge", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ clientSyncId: args.clientSyncId, bundle: args.bundle }),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const data = await res.json();
+  if (data.mode === "local_only") {
+    return {
+      mode: "local_only",
+      message:
+        data.message ??
+        "Supabase belum dikonfigurasi. Progres tersimpan lokal di IndexedDB.",
+    };
+  }
+
+  let resolvedPreferences: UserPreferences | undefined;
+  if (data.merged && typeof data.merged === "object") {
+    const merged = data.merged as SyncStateBundle;
+    if (merged.progress) {
+      await args.db?.progress.bulkPut(Object.values(merged.progress)).catch(() => {});
+    }
+    if (merged.workbooks) {
+      await args.db?.workbooks.bulkPut(Object.values(merged.workbooks)).catch(() => {});
+    }
+    if (merged.drillItems) {
+      await args.db?.drillItems.bulkPut(Object.values(merged.drillItems)).catch(() => {});
+    }
+    if (merged.dojoRecords) {
+      await args.db?.dojoRecords.bulkPut(Object.values(merged.dojoRecords)).catch(() => {});
+    }
+    if (merged.activityLog) {
+      await args.db?.activityLog.bulkPut(Object.values(merged.activityLog)).catch(() => {});
+    }
+    if (merged.preferences) {
+      resolvedPreferences = resolveSyncedPreferences(
+        args.getLatestPreferences(),
+        merged.preferences
+      );
+      await args.db?.preferences
+        .put({ id: "me", ...resolvedPreferences })
+        .catch(() => {});
+    }
+  }
+
+  return {
+    mode: "synced",
+    summary: data.summary,
+    merged: data.merged as SyncStateBundle | undefined,
+    resolvedPreferences,
+  };
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === "object" && !Array.isArray(value));
 }
 
 const BarcellStoreContext = createContext<BarcellStoreValue | null>(null);
@@ -118,6 +266,8 @@ function todayIsoKey(): string {
 export function BarcellStoreProvider({ children }: { children: React.ReactNode }) {
   const [hydrated, setHydrated] = useState(false);
   const [preferences, setPreferences] = useState<UserPreferences>(DEFAULT_PREFERENCES);
+  const preferencesRef = useRef<UserPreferences>(DEFAULT_PREFERENCES);
+  const syncInFlightRef = useRef(false);
   const [progress, setProgress] = useState<Record<string, LocalMissionProgress>>({});
   const [workbooks, setWorkbooks] = useState<Record<string, LocalWorkbookDraft>>({});
   const [drillItems, setDrillItems] = useState<Record<string, FsrsItem>>({});
@@ -141,30 +291,25 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
         return;
       }
       try {
-        const [progArr, wbArr, drillArr, dojoArr, actArr, prefRow] = await Promise.all([
+        const [progArr, wbArr, drillArr, dojoArr, actArr, initialPrefs] = await Promise.all([
           db.progress.toArray(),
           db.workbooks.toArray(),
           db.drillItems.toArray(),
           db.dojoRecords.toArray(),
           db.activityLog.toArray(),
-          db.preferences.get("me"),
+          hydrateOrInitPreferences(
+            db.preferences,
+            typeof navigator !== "undefined"
+              ? navigator.platform || navigator.userAgent
+              : null
+          ),
         ]);
 
         if (!active) return;
 
-        if (prefRow) {
-          setPreferences(sanitizePreferences(prefRow));
-        } else if (typeof navigator !== "undefined") {
-          const isMac = /mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent);
-          // Leave updatedAt undefined on auto-detected fresh-device defaults so first cloud sign-in never clobbers cloud preferences.
-          const detected: UserPreferences = {
-            ...DEFAULT_PREFERENCES,
-            osKeymap: isMac ? "mac" : "win",
-            argSeparator: ";", // default ';' for Indonesian workplace Excel realism
-          };
-          setPreferences(detected);
-          await db.preferences.put({ id: "me", ...detected });
-        }
+        const hydratedPrefs = resolveSyncedPreferences(preferencesRef.current, initialPrefs);
+        preferencesRef.current = hydratedPrefs;
+        setPreferences(hydratedPrefs);
 
         setProgress(Object.fromEntries(progArr.map((p) => [p.missionId, p])));
         setWorkbooks(Object.fromEntries(wbArr.map((w) => [w.missionId, w])));
@@ -224,11 +369,10 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
   }, []);
 
   const updatePreferences = useCallback((patch: Partial<UserPreferences>) => {
-    setPreferences((prev) => {
-      const next = applyPreferencePatch(prev, patch);
-      getBarcellDb()?.preferences.put({ id: "me", ...next }).catch(() => {});
-      return next;
-    });
+    const next = applyPreferencePatch(preferencesRef.current, patch);
+    preferencesRef.current = next;
+    setPreferences(next);
+    getBarcellDb()?.preferences.put({ id: "me", ...next }).catch(() => {});
   }, []);
 
   const recordMissionResult = useCallback(
@@ -359,6 +503,8 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
       setLastSyncMessage("Mode Local Sandbox aktif — hubungkan Supabase di /settings untuk sinkron lintas perangkat.");
       return;
     }
+    if (syncInFlightRef.current) return;
+    syncInFlightRef.current = true;
     setSyncStatus("syncing");
     try {
       const clientSyncId =
@@ -371,68 +517,65 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
         drillItems,
         dojoRecords,
         activityLog,
-        preferences,
+        preferences: preferencesRef.current,
       };
-      const res = await fetch("/api/sync/merge", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ clientSyncId, bundle }),
+      const result = await executeCloudSyncRequest({
+        clientSyncId,
+        bundle,
+        getLatestPreferences: () => preferencesRef.current,
+        db: getBarcellDb(),
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      if (data.mode === "local_only") {
+      if (result.mode === "local_only") {
         setSyncStatus("local");
-        setLastSyncMessage(
-          data.message ?? "Supabase belum dikonfigurasi. Progres tersimpan lokal di IndexedDB."
-        );
+        setLastSyncMessage(result.message);
         return;
       }
 
-      // Hydrate cloud-merged state back into React state & IndexedDB (essential for cross-device sync!)
-      if (data.merged && typeof data.merged === "object") {
-        const merged = data.merged as SyncStateBundle;
-        const db = getBarcellDb();
-        if (merged.progress) {
-          setProgress(merged.progress);
-          await db?.progress.bulkPut(Object.values(merged.progress)).catch(() => {});
+      // Hydrate cloud-merged state back into React state (essential for cross-device sync!)
+      if (result.merged && typeof result.merged === "object") {
+        if (result.merged.progress) {
+          setProgress(result.merged.progress);
         }
-        if (merged.workbooks) {
-          setWorkbooks(merged.workbooks);
-          await db?.workbooks.bulkPut(Object.values(merged.workbooks)).catch(() => {});
+        if (result.merged.workbooks) {
+          setWorkbooks(result.merged.workbooks);
         }
-        if (merged.drillItems) {
-          setDrillItems(merged.drillItems);
-          await db?.drillItems.bulkPut(Object.values(merged.drillItems)).catch(() => {});
+        if (result.merged.drillItems) {
+          setDrillItems(result.merged.drillItems);
         }
-        if (merged.dojoRecords) {
-          setDojoRecords(merged.dojoRecords);
-          await db?.dojoRecords.bulkPut(Object.values(merged.dojoRecords)).catch(() => {});
+        if (result.merged.dojoRecords) {
+          setDojoRecords(result.merged.dojoRecords);
         }
-        if (merged.activityLog) {
-          setActivityLog(merged.activityLog);
-          await db?.activityLog.bulkPut(Object.values(merged.activityLog)).catch(() => {});
+        if (result.merged.activityLog) {
+          setActivityLog(result.merged.activityLog);
         }
-        if (merged.preferences) {
-          const nextPrefs = sanitizePreferences(merged.preferences);
-          setPreferences(nextPrefs);
-          await db?.preferences.put({ id: "me", ...nextPrefs }).catch(() => {});
+      }
+      if (result.resolvedPreferences) {
+        const finalPrefs = resolveSyncedPreferences(
+          preferencesRef.current,
+          result.resolvedPreferences
+        );
+        preferencesRef.current = finalPrefs;
+        setPreferences(finalPrefs);
+        if (finalPrefs.updatedAt !== result.resolvedPreferences.updatedAt) {
+          await getBarcellDb()?.preferences.put({ id: "me", ...finalPrefs }).catch(() => {});
         }
       }
 
       setSyncStatus("synced");
       setLastSyncMessage(
-        `Tersinkronisasi: ${data.summary?.missionsMerged ?? 0} misi, ${data.summary?.workbooksSynced ?? 0} workbook, ${data.summary?.xpTotal ?? 0} XP, streak ${data.summary?.streakCurrent ?? 0} hari.`
+        `Tersinkronisasi: ${result.summary?.missionsMerged ?? 0} misi, ${result.summary?.workbooksSynced ?? 0} workbook, ${result.summary?.xpTotal ?? 0} XP, streak ${result.summary?.streakCurrent ?? 0} hari.`
       );
     } catch {
       setSyncStatus("error");
       setLastSyncMessage("Gagal menyinkronkan ke cloud. Data lokal Anda tetap aman di IndexedDB.");
+    } finally {
+      syncInFlightRef.current = false;
     }
   }, [
     activityLog,
     cloudUserEmail,
     dojoRecords,
     drillItems,
-    preferences,
     progress,
     supabaseAvailable,
     workbooks,
@@ -469,48 +612,56 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
   const importLocalBackupJson = useCallback((jsonText: string): boolean => {
     try {
       const parsed = JSON.parse(jsonText);
-      if (!parsed || typeof parsed !== "object") return false;
+      if (!isPlainRecord(parsed)) return false;
       const db = getBarcellDb();
-      if (parsed.preferences) {
-        const nextPrefs = sanitizePreferences(parsed.preferences);
+      if (isPlainRecord(parsed.preferences)) {
+        const nextPrefs = sanitizePreferences(parsed.preferences as Partial<UserPreferences>);
+        preferencesRef.current = nextPrefs;
         setPreferences(nextPrefs);
         db?.preferences.put({ id: "me", ...nextPrefs }).catch(() => {});
       }
-      if (parsed.progress) {
-        setProgress(parsed.progress);
-        db?.progress.bulkPut(Object.values(parsed.progress)).catch(() => {});
+      if (isPlainRecord(parsed.progress)) {
+        const nextProgress = parsed.progress as Record<string, LocalMissionProgress>;
+        setProgress(nextProgress);
+        db?.progress.bulkPut(Object.values(nextProgress)).catch(() => {});
       }
-      if (parsed.workbooks) {
-        setWorkbooks(parsed.workbooks);
-        db?.workbooks.bulkPut(Object.values(parsed.workbooks)).catch(() => {});
+      if (isPlainRecord(parsed.workbooks)) {
+        const nextWorkbooks = parsed.workbooks as Record<string, LocalWorkbookDraft>;
+        setWorkbooks(nextWorkbooks);
+        db?.workbooks.bulkPut(Object.values(nextWorkbooks)).catch(() => {});
       }
-      if (parsed.drillItems) {
-        setDrillItems(parsed.drillItems);
-        db?.drillItems.bulkPut(Object.values(parsed.drillItems)).catch(() => {});
+      if (isPlainRecord(parsed.drillItems)) {
+        const nextDrills = parsed.drillItems as Record<string, FsrsItem>;
+        setDrillItems(nextDrills);
+        db?.drillItems.bulkPut(Object.values(nextDrills)).catch(() => {});
       }
-      if (parsed.dojoRecords) {
-        setDojoRecords(parsed.dojoRecords);
-        db?.dojoRecords.bulkPut(Object.values(parsed.dojoRecords)).catch(() => {});
+      if (isPlainRecord(parsed.dojoRecords)) {
+        const nextDojo = parsed.dojoRecords as Record<string, LocalDojoRecord>;
+        setDojoRecords(nextDojo);
+        db?.dojoRecords.bulkPut(Object.values(nextDojo)).catch(() => {});
       }
-      if (parsed.activityLog) {
-        setActivityLog(parsed.activityLog);
-        db?.activityLog.bulkPut(Object.values(parsed.activityLog)).catch(() => {});
+      if (isPlainRecord(parsed.activityLog)) {
+        const nextActivity = parsed.activityLog as Record<string, LocalActivityDay>;
+        setActivityLog(nextActivity);
+        db?.activityLog.bulkPut(Object.values(nextActivity)).catch(() => {});
       }
-      if (parsed.placementBonus && typeof parsed.placementBonus === "object") {
-        setPlacementBonus(parsed.placementBonus);
+      if (isPlainRecord(parsed.placementBonus)) {
+        const nextBonus = parsed.placementBonus as Partial<Record<SkillAxis, number>>;
+        setPlacementBonus(nextBonus);
         if (typeof window !== "undefined") {
           window.localStorage.setItem(
             "barcell_placement_bonus",
-            JSON.stringify(parsed.placementBonus)
+            JSON.stringify(nextBonus)
           );
         }
       }
       if (Array.isArray(parsed.completedLabs)) {
-        setCompletedLabs(parsed.completedLabs);
+        const nextLabs = parsed.completedLabs.filter((x): x is string => typeof x === "string");
+        setCompletedLabs(nextLabs);
         if (typeof window !== "undefined") {
           window.localStorage.setItem(
             "barcell_completed_labs",
-            JSON.stringify(parsed.completedLabs)
+            JSON.stringify(nextLabs)
           );
         }
       }

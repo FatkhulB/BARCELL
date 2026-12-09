@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  isTimestampAfter,
   mergeLocalAndCloudState,
   mergePreferences,
   parseIsoTimestampMs,
@@ -8,6 +9,8 @@ import {
 import {
   applyPreferencePatch,
   DEFAULT_PREFERENCES,
+  detectFreshDevicePreferences,
+  resolveSyncedPreferences,
   sanitizePreferences,
 } from "@/lib/storage/store";
 
@@ -238,5 +241,122 @@ describe("Idempotent Guest-to-Cloud Sync Merge", () => {
     });
     expect(sanitized.theme).toBe("dark");
     expect(sanitized.updatedAt).toBeUndefined();
+  });
+
+  it("rejects impossible calendar dates and parses Safari/Postgres timestamp variants deterministically", () => {
+    // Impossible calendar dates must NOT silently roll over (e.g. Feb 31 -> Mar 3)
+    expect(parseIsoTimestampMs("2026-02-30T10:00:00Z")).toBeNull();
+    expect(parseIsoTimestampMs("2026-02-31T10:00:00Z")).toBeNull();
+    expect(parseIsoTimestampMs("2026-04-31T10:00:00Z")).toBeNull();
+    expect(parseIsoTimestampMs("2025-02-29T10:00:00Z")).toBeNull(); // non-leap year
+    expect(parseIsoTimestampMs("2026-12-09T24:00:00Z")).toBeNull();
+    expect(parseIsoTimestampMs("2026-12-09T10:00:00+25:00")).toBeNull();
+    expect(parseIsoTimestampMs("2026-12-09T10:00:00+07:60")).toBeNull();
+
+    // Leap year date and Postgres/lowercase ISO variants must parse deterministically
+    expect(parseIsoTimestampMs("2024-02-29T10:00:00Z")).toBe(Date.UTC(2024, 1, 29, 10, 0, 0, 0));
+    expect(parseIsoTimestampMs("2026-12-09T10:00:01+00")).toBe(Date.UTC(2026, 11, 9, 10, 0, 1, 0));
+    expect(parseIsoTimestampMs("2026-12-09t10:00:01z")).toBe(Date.UTC(2026, 11, 9, 10, 0, 1, 0));
+    expect(parseIsoTimestampMs("2026-12-09 10:00:01.123456+07")).toBe(
+      Date.UTC(2026, 11, 9, 3, 0, 1, 123)
+    );
+  });
+
+  it("compares workbook, progress, and dojo timestamps chronologically across PostgREST +00:00 vs Z formats", () => {
+    const cloud = makeEmptyBundle();
+    cloud.progress["t1-subtotal-ppn"] = {
+      missionId: "t1-subtotal-ppn",
+      bestStars: 3,
+      bestEfficiencyScore: 95,
+      attemptsCount: 2,
+      lastAttemptAt: "2026-12-09T10:00:00.500+00:00",
+    };
+    cloud.workbooks["t1-subtotal-ppn"] = {
+      missionId: "t1-subtotal-ppn",
+      snapshot: { activeSheet: "S1", sheets: [] },
+      snapshotHash: "cloud-newer-500ms",
+      updatedAt: "2026-12-09T10:00:00.500+00:00",
+    };
+    cloud.dojoRecords["foundations-speed"] = {
+      arenaSlug: "foundations-speed",
+      bestScore: 1000,
+      bestCombo: 5,
+      bestTimeMs: 12000,
+      accuracyPct: 95,
+      updatedAt: "2026-12-09T10:05:00+00:00",
+    };
+
+    const local = makeEmptyBundle();
+    local.progress["t1-subtotal-ppn"] = {
+      missionId: "t1-subtotal-ppn",
+      bestStars: 2,
+      bestEfficiencyScore: 80,
+      attemptsCount: 1,
+      // Older by 500ms, yet lexicographically 'Z' > '.' would falsely look newer!
+      lastAttemptAt: "2026-12-09T10:00:00Z",
+    };
+    local.workbooks["t1-subtotal-ppn"] = {
+      missionId: "t1-subtotal-ppn",
+      snapshot: { activeSheet: "S1", sheets: [] },
+      snapshotHash: "local-older-z",
+      updatedAt: "2026-12-09T10:00:00Z",
+    };
+    local.dojoRecords["foundations-speed"] = {
+      arenaSlug: "foundations-speed",
+      bestScore: 900,
+      bestCombo: 4,
+      bestTimeMs: 13000,
+      accuracyPct: 90,
+      // 17:00+07:00 == 10:00Z, which is 5 minutes OLDER than cloud 10:05+00:00
+      updatedAt: "2026-12-09T17:00:00+07:00",
+    };
+
+    expect(isTimestampAfter("2026-12-09T10:00:00Z", "2026-12-09T10:00:00.500+00:00")).toBe(false);
+    expect(isTimestampAfter("2026-12-09T17:00:00+07:00", "2026-12-09T10:05:00+00:00")).toBe(false);
+
+    const res = mergeLocalAndCloudState(local, cloud, "sync-postgrest-tz-order", "2026-12-09");
+    expect(res.merged.workbooks["t1-subtotal-ppn"].snapshotHash).toBe("cloud-newer-500ms");
+    expect(res.conflictArchives).toHaveLength(0);
+    expect(res.merged.progress["t1-subtotal-ppn"].lastAttemptAt).toBe(
+      "2026-12-09T10:00:00.500+00:00"
+    );
+    expect(res.merged.dojoRecords["foundations-speed"].updatedAt).toBe(
+      "2026-12-09T10:05:00+00:00"
+    );
+  });
+
+  it("advances preference updatedAt monotonically under clock skew and protects in-flight edits during sync hydration", () => {
+    const freshWin = detectFreshDevicePreferences("Win32");
+    expect(freshWin.osKeymap).toBe("win");
+    expect(freshWin.updatedAt).toBeUndefined();
+
+    // Hydrated cloud preference stamped 5 seconds ahead of Device B's local clock
+    const hydratedFromCloud = {
+      ...DEFAULT_PREFERENCES,
+      theme: "dark" as const,
+      updatedAt: "2026-12-09T12:00:05.000Z",
+    };
+    const editedUnderSkew = applyPreferencePatch(
+      hydratedFromCloud,
+      { theme: "light" },
+      "2026-12-09T12:00:00.000Z" // local clock is 5s behind!
+    );
+    expect(editedUnderSkew.theme).toBe("light");
+    expect(editedUnderSkew.updatedAt).toBe("2026-12-09T12:00:05.001Z");
+    expect(mergePreferences(editedUnderSkew, hydratedFromCloud).theme).toBe("light");
+
+    // In-flight local edit (T2) must not be clobbered when an older server sync response (T1) resolves
+    const inFlightLocal = applyPreferencePatch(
+      hydratedFromCloud,
+      { audioEnabled: true },
+      "2026-12-09T12:00:10.000Z"
+    );
+    const resolved = resolveSyncedPreferences(inFlightLocal, {
+      ...hydratedFromCloud,
+      audioEnabled: false,
+      updatedAt: "2026-12-09T12:00:05.000Z",
+    });
+    expect(resolved.audioEnabled).toBe(true);
+    expect(resolved.updatedAt).toBe("2026-12-09T12:00:10.000Z");
   });
 });

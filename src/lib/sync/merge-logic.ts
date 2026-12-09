@@ -63,18 +63,93 @@ export interface MergeOutput {
 }
 
 const ISO_TIMESTAMP_PATTERN =
-  /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}(?::?\d{2})?)$/i;
+  /^(\d{4})-(\d{2})-(\d{2})[Tt ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(Z|z|([+-])(\d{2})(?::?(\d{2}))?)$/;
 
 /**
- * Parse a strict ISO-8601 / Postgres timestamptz string into epoch milliseconds.
- * Rejects bare numeric strings (e.g. "12345"), empty strings, and unparseable values.
+ * Parse a strict ISO-8601 / Postgres timestamptz string into epoch milliseconds
+ * using explicit calendar validation and Date.UTC arithmetic (engine-independent
+ * across V8 and Safari/WebKit JavaScriptCore).
+ * Rejects empty strings, bare numeric strings (e.g. "12345"), impossible calendar
+ * dates (e.g. "2026-02-31T10:00:00Z"), and out-of-range times/offsets.
  */
 export function parseIsoTimestampMs(ts?: string | null): number | null {
   if (!ts || typeof ts !== "string") return null;
   const trimmed = ts.trim();
-  if (!ISO_TIMESTAMP_PATTERN.test(trimmed)) return null;
-  const ms = Date.parse(trimmed);
-  return Number.isFinite(ms) ? ms : null;
+  const match = ISO_TIMESTAMP_PATTERN.exec(trimmed);
+  if (!match) return null;
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = match[6] ? Number(match[6]) : 0;
+  const fracMs = match[7] ? Number(match[7].slice(0, 3).padEnd(3, "0")) : 0;
+
+  if (
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31 ||
+    hour < 0 ||
+    hour > 23 ||
+    minute < 0 ||
+    minute > 59 ||
+    second < 0 ||
+    second > 59
+  ) {
+    return null;
+  }
+
+  let tzOffsetMs = 0;
+  const tzSign = match[9];
+  if (tzSign) {
+    const tzHour = Number(match[10]);
+    const tzMin = match[11] ? Number(match[11]) : 0;
+    if (tzHour < 0 || tzHour > 23 || tzMin < 0 || tzMin > 59) {
+      return null;
+    }
+    const offsetMinutes = tzHour * 60 + tzMin;
+    tzOffsetMs = (tzSign === "+" ? 1 : -1) * offsetMinutes * 60_000;
+  }
+
+  const utcDate = new Date(0);
+  utcDate.setUTCFullYear(year, month - 1, day);
+  utcDate.setUTCHours(hour, minute, second, fracMs);
+
+  // Guard against calendar rollover (e.g. Feb 30 -> Mar 2, Apr 31 -> May 1)
+  if (
+    utcDate.getUTCFullYear() !== year ||
+    utcDate.getUTCMonth() !== month - 1 ||
+    utcDate.getUTCDate() !== day
+  ) {
+    return null;
+  }
+
+  const epochMs = utcDate.getTime() - tzOffsetMs;
+  return Number.isFinite(epochMs) ? epochMs : null;
+}
+
+/**
+ * Chronologically compare two ISO / Postgres timestamps (handles mixed Z, +00:00,
+ * +07:00, and fractional-second PostgREST formats safely).
+ */
+export function isTimestampAfter(
+  candidate?: string | null,
+  baseline?: string | null
+): boolean {
+  const candMs = parseIsoTimestampMs(candidate);
+  const baseMs = parseIsoTimestampMs(baseline);
+  if (candMs !== null && baseMs !== null) {
+    return candMs > baseMs;
+  }
+  if (candMs !== null && baseMs === null) {
+    return true;
+  }
+  if (candMs === null && baseMs !== null) {
+    return false;
+  }
+  return (candidate ?? "") > (baseline ?? "");
 }
 
 /**
@@ -172,8 +247,9 @@ export function mergeLocalAndCloudState(
         attemptsCount: nextAttempts,
         isBoss: cld.isBoss || loc.isBoss,
         firstCompletedAt: cld.firstCompletedAt ?? loc.firstCompletedAt,
-        lastAttemptAt:
-          loc.lastAttemptAt > cld.lastAttemptAt ? loc.lastAttemptAt : cld.lastAttemptAt,
+        lastAttemptAt: isTimestampAfter(loc.lastAttemptAt, cld.lastAttemptAt)
+          ? loc.lastAttemptAt
+          : cld.lastAttemptAt,
       };
     }
   }
@@ -189,7 +265,7 @@ export function mergeLocalAndCloudState(
       mergedWorkbooks[mId] = { ...locWb };
       workbooksSynced++;
     } else if (
-      locWb.updatedAt > cldWb.updatedAt &&
+      isTimestampAfter(locWb.updatedAt, cldWb.updatedAt) &&
       locWb.snapshotHash !== cldWb.snapshotHash
     ) {
       // Preserve old cloud snapshot as conflict archive before promoting local
@@ -229,7 +305,9 @@ export function mergeLocalAndCloudState(
               ? cldRec.bestTimeMs
               : Math.min(cldRec.bestTimeMs, locRec.bestTimeMs),
         accuracyPct: Math.max(cldRec.accuracyPct, locRec.accuracyPct),
-        updatedAt: locRec.updatedAt > cldRec.updatedAt ? locRec.updatedAt : cldRec.updatedAt,
+        updatedAt: isTimestampAfter(locRec.updatedAt, cldRec.updatedAt)
+          ? locRec.updatedAt
+          : cldRec.updatedAt,
       };
     }
   }
