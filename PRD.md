@@ -105,15 +105,21 @@ flowchart TD
 
 ---
 
-## §3 Arsitektur Kurikulum Bootcamp (Tier 1 → Tier 5 + 4 Career Labs)
+## §3 Arsitektur Kurikulum Bootcamp (Tier 0 → Tier 5 + 4 Career Labs)
 
-Seluruh Tier terbuka bebas (bisa diikuti berurutan seperti kurikulum bootcamp terstruktur atau melompat langsung ke topik target). Setiap Tier memiliki misi praktik teruji dan ditutup dengan **Boss Challenge**.
+Seluruh Tier terbuka bebas (bisa diikuti berurutan mulai **Tier 0** untuk pemula nol mutlak hingga **Tier 5** level profesional). Setiap misi wajib memuat **`DeepLessonSpec`**: **Konsep Inti**, **Persamaan Matematika + Pemetaan Variabel ke Sel Excel + Contoh Angka**, **Bedah Sintaks & Evaluasi Excel**, serta **Rasional "Kenapa Pakai Ini?"** lengkap dengan perbandingan *Bad Way vs Pro Way*.
+
+### §3.0 Tier 0 — Excel Dari Nol Mutlak (Zero Basics)
+- **0.1 Anatomi Sel & Aritmatika Pertama:** Mengenal kolom/baris (`B2`), nilai vs rumus (`=`), operator `+ - * /` (kas warung).
+- **0.2 Prioritas Operasi (PEMDAS/BODMAS) & Tanda Kurung:** Membuktikan `=(Harga - Diskon) * Qty` vs tanpa kurung.
+- **0.3 Referensi Relatif & Autofill:** Menulis 1 rumus sekali (`=B2*C2`) lalu menarik Fill Handle / `Ctrl+D` ke seluruh baris.
+- **Boss 0 (0.4) — Fungsi Statistik Pertama:** `SUM`, `AVERAGE`, `COUNT`, `MIN`, `MAX` memakai notasi rentang (`B2:B8`).
 
 ### §3.1 Tier 1 — Foundations & Muscle Memory
 - **1.1 Anatomi & Navigasi Grid:** Seleksi cepat, Name Box, `Ctrl+Arrow`, `Ctrl+Shift+Arrow`, `Ctrl+Home`.
 - **1.2 Tipe Data & Jebakan:** Angka vs teks (*text-as-number*), tanggal serial, pemformatan `Rp`, `%`.
 - **1.3 Operator & Rumus Pertama:** Kalkulasi subtotal, diskon bertingkat, dan PPN 11% (anti-hardcode).
-- **1.4 Referensi Relatif, Absolut & Campuran (`F4`):** `A1` → `$A$1` → `A$1` → `$A1` & *Autofill Anchor Invariance* pada tabel komisi sales.
+- **1.4 Referensi Relatif, Absolut & Campuran (`F4`):** `A1` → `$A$1` → `A$1` → `$A1` (*Autofill Anchor Invariance* tabel komisi sales) + **1.5 Referensi Campuran Matriks 2D** (`=$A2*(1-B$1)`).
 - **1.5 Fungsi Agregat Dasar:** `SUM`, `AVERAGE`, `COUNT`, `COUNTA`, `MIN`, `MAX`, `ROUND`, AutoSum `Alt+=`.
 - **Boss 1:** Laporan Kas Kecil & Rekap Harian Kafe (gabungan referensi absolut, agregasi, dan validasi baris baru).
 
@@ -126,7 +132,7 @@ Seluruh Tier terbuka bebas (bisa diikuti berurutan seperti kurikulum bootcamp te
 - **Boss 2:** Rekonsiliasi Pembayaran Marketplace vs Mutasi Bank (lookup lintas sheet + sanitasi spasi + penanganan not-found).
 
 ### §3.3 Tier 3 — Structured Analytics, Pivot & Executive Visualization
-- **3.1 Excel Tables & Structured Mindset:** Pola range dinamis, perhitungan margin dan aging piutang.
+- **3.1 Excel Tables, Statistik Anti-Outlier & Structured Mindset:** Pola range dinamis, perhitungan margin & aging piutang, plus **3.2 Statistik Bisnis** (`MEDIAN` vs `AVERAGE` saat ada outlier ekstrem, `STDEV.S`, `LARGE`).
 - **3.2 Pivot Table Studio:** Zona Filters/Columns/Rows/Values, Sum/Count/Avg/Min/Max/Distinct Count, *Show Values As* (`% of Grand Total`, `% of Row`, `% of Column`, `Running Total`), Slicer interaktif, dan Live Chart.
 - **3.3 Executive Dashboard & KPI Analysis:** Target vs Actual, kontribusi cabang, analisis Pareto SKU.
 - **Boss 3:** Dashboard Performa Penjualan Nasional multi-cabang (`.xlsx` exportable).
@@ -161,7 +167,7 @@ Seluruh Tier terbuka bebas (bisa diikuti berurutan seperti kurikulum bootcamp te
 |---|---|---|
 | **0. Hero Mini-Challenge** | `/` | Grid interaktif live 0 detik (`=B2*C2`), SVG Data-Flow Connector langsung menyala, umpan balik instan. |
 | **1. Placement Test** | `/placement` | 8 soal adaptif (*staircase* naik/turun kesulitan) dengan mini-grid live; menghasilkan rekomendasi Tier & 6-Axis Skill Radar awal. |
-| **2. Guided Mission Studio** | `/learn/[tier]/[slug]` | Split-screen IDE (`ResizablePanelGroup`), Step Checklist real-time, Formula Bar Autocomplete, SVG Connectors, Formula X-Ray, AST Grader 5 Dimensi, Barcell Sensei 3-Tahap. |
+| **2. Guided Mission Studio** | `/learn/[tier]/[slug]` | Split-screen IDE (`ResizablePanelGroup`), tab **Materi & Matematika** (`DeepLessonSpec` + layar penuh), Maskot **Bari** reaktif (`BariMascot`), Step Checklist real-time, Formula Bar Autocomplete, SVG Connectors, Formula X-Ray, AST Grader 5 Dimensi, Barcell Sensei 3-Tahap. |
 | **3. Shortcut Dojo (No-Mouse Arcade)** | `/dojo` | Arena keyboard berwaktu dengan Live Interactive Visual Keyboard, deteksi tombol Windows/macOS asli, No-Mouse lock, combo streak, dan Personal Best speedrun records. |
 | **4. Broken Sheet Clinic** | `/clinic`, `/clinic/[slug]` | Klinik forensik debugging: Error Inspector, Trace Precedents/Dependents, Formula X-Ray, perbaikan `#N/A`/`#DIV/0!`/`#REF!`/`#SPILL!` + *silent bugs* + kuis diagnosis akar masalah. |
 | **5. PowerTools Bootcamp Labs** | `/labs`, `/labs/pivot`, `/labs/power-query`, `/labs/automation` | Tiga simulator teknis mendalam: (a) **Pivot Table Studio** + Slicers + Live Chart, (b) **Visual Power Query ETL** + Applied Steps time-travel + M-Code + Refresh Simulation, (c) **Office Scripts TS + Guided VBA Trace + What-If Goal Seek & 2D Sensitivity Heatmap**. |

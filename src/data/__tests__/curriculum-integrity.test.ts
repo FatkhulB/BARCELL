@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MISSIONS } from "../curriculum";
 import { PLAYBOOK_FUNCTIONS } from "../playbook";
+import { getPlaybookDeepTheory } from "../playbook-theory";
 import { cloneWorkbook, gradeMissionSubmission, validateAntiSpoilerHint } from "@/lib/engine/grader";
 import { evaluateWorkbook } from "@/lib/engine/workbook-engine";
 
@@ -56,9 +57,36 @@ describe("Barcell Curriculum & Playbook Integrity Suite", () => {
     }
   });
 
-  it("every Playbook function live workbook evaluates cleanly without unexpected errors", () => {
-    expect(PLAYBOOK_FUNCTIONS.length).toBeGreaterThanOrEqual(50);
+  it("covers Tier 0 through Tier 5 completely and equips every mission with DeepLessonSpec", () => {
+    expect(MISSIONS.length).toBe(29);
+    for (const tier of [0, 1, 2, 3, 4, 5] as const) {
+      const count = MISSIONS.filter((m) => m.tier === tier).length;
+      expect(count, `Tier ${tier} mission count`).toBeGreaterThanOrEqual(3);
+    }
+    for (const m of MISSIONS) {
+      expect(m.deepLesson.conceptOverviewId.length).toBeGreaterThan(20);
+      expect(m.deepLesson.mathSection.equationDisplay.length).toBeGreaterThan(3);
+      expect(m.deepLesson.mathSection.variables.length).toBeGreaterThanOrEqual(1);
+      expect(m.deepLesson.mathSection.workedExampleId.length).toBeGreaterThan(10);
+      expect(m.deepLesson.excelMapping.formulaPatternCanonical.startsWith("=")).toBe(true);
+      expect(m.deepLesson.excelMapping.argumentBreakdown.length).toBeGreaterThanOrEqual(1);
+      expect(m.deepLesson.excelMapping.stepByStepExecutionId.length).toBeGreaterThanOrEqual(1);
+      expect(m.deepLesson.whyUseThis.reasonId.length).toBeGreaterThan(15);
+      expect(m.deepLesson.whyUseThis.comparison.verdictId.length).toBeGreaterThan(10);
+      expect(m.deepLesson.whyUseThis.realWorldUseCasesId.length).toBeGreaterThanOrEqual(1);
+      expect(m.deepLesson.whyUseThis.commonPitfallId.length).toBeGreaterThan(10);
+    }
+  });
+
+  it("every Playbook function live workbook evaluates cleanly and has deep theory", () => {
+    expect(PLAYBOOK_FUNCTIONS.length).toBeGreaterThanOrEqual(67);
     for (const fn of PLAYBOOK_FUNCTIONS) {
+      const theory = getPlaybookDeepTheory(fn);
+      expect(theory.mathEquation.length).toBeGreaterThan(2);
+      expect(theory.mathExplanationId.length).toBeGreaterThan(10);
+      expect(theory.whyUseThisId.length).toBeGreaterThan(10);
+      expect(theory.alternativeVsId.length).toBeGreaterThan(10);
+
       const evaluated = evaluateWorkbook(fn.sampleWorkbook, ",");
       const sheet = evaluated.sheets[fn.sampleWorkbook.activeSheet];
       const cell = sheet?.cells[fn.exampleTargetCell];

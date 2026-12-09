@@ -12,6 +12,32 @@ const sampleCommissionMission: MissionDefinition = {
   titleId: "Komisi Sales Absolut F4",
   subtitleId: "Kunci tarif komisi dengan $",
   businessContextMd: "Hitung komisi sales menggunakan tarif tetap di F2.",
+  deepLesson: {
+    conceptOverviewId: "Kunci referensi tarif komisi dengan $F$1.",
+    mathSection: {
+      titleId: "Komisi Proporsional",
+      equationDisplay: "Komisi = Omzet × r",
+      variables: [{ symbol: "r", meaningId: "Tarif tetap", excelRef: "$F$1" }],
+      workedExampleId: "1.000.000 × 0,1 = 100.000",
+    },
+    excelMapping: {
+      formulaPatternCanonical: "=B2*$F$1",
+      argumentBreakdown: [{ arg: "$F$1", roleId: "Tarif tetap", example: "10%" }],
+      stepByStepExecutionId: ["Evaluasi B2 * $F$1"],
+    },
+    whyUseThis: {
+      reasonId: "Mencegah pergeseran referensi saat autofill.",
+      comparison: {
+        badWayLabel: "Tanpa kunci",
+        badWayExample: "=B2*F1",
+        goodWayLabel: "Dengan F4",
+        goodWayExample: "=B2*$F$1",
+        verdictId: "Tetap aman saat ditarik ke bawah.",
+      },
+      realWorldUseCasesId: ["Komisi sales"],
+      commonPitfallId: "Lupa $.",
+    },
+  },
   skillWeights: { formulas: 1 },
   estimatedMinutes: 5,
   tags: ["F4", "Absolut"],

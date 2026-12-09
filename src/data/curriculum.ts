@@ -1,7 +1,8 @@
 import type { MissionDefinition, SkillAxis } from "@/lib/engine/types";
+import { DEEP_LESSONS_BY_MISSION_ID } from "./deep-lessons";
 
 export interface TierMeta {
-  tier: 1 | 2 | 3 | 4 | 5;
+  tier: 0 | 1 | 2 | 3 | 4 | 5;
   slug: string;
   titleId: string;
   taglineId: string;
@@ -20,43 +21,51 @@ export interface CareerLabMeta {
 
 export const BOOTCAMP_TIERS: TierMeta[] = [
   {
+    tier: 0,
+    slug: "zero-to-hero",
+    titleId: "Tier 0 — Excel Dari Nol Mutlak (Zero Basics)",
+    taglineId: "Anatomi sel & kolom, tanda '=' sebagai kalkulator, prioritas tanda kurung PEMDAS, autofill relatif, dan fungsi SUM/AVERAGE/MIN/MAX pertama.",
+    focusSkills: ["Anatomi Sel", "Operator + - * /", "PEMDAS ()", "Autofill Relatif", "SUM & AVERAGE"],
+    accentVar: "var(--color-primary)",
+  },
+  {
     tier: 1,
     slug: "foundations",
     titleId: "Tier 1 — Foundations & Muscle Memory",
-    taglineId: "Navigasi grid cepat, operator, penguncian absolut F4 ($), dan agregat dasar tanpa hardcode.",
-    focusSkills: ["F4 ($A$1)", "SUM", "AVERAGE", "MIN/MAX", "PPN 11%"],
+    taglineId: "Navigasi grid cepat, penguncian absolut F4 ($A$1), referensi campuran ($A2*B$1), dan agregat dasar tanpa hardcode.",
+    focusSkills: ["F4 ($A$1)", "Mixed Ref ($A2)", "SUM", "AVERAGE", "PPN 11%"],
     accentVar: "var(--color-ref-4)",
   },
   {
     tier: 2,
     slug: "logical-lookup",
     titleId: "Tier 2 — Logical, Text Cleaning & Lookup Mastery",
-    taglineId: "Logika multi-kondisi IFS, agregasi bersyarat SUMIFS, sanitasi teks forensik, dan XLOOKUP lintas sheet.",
-    focusSkills: ["IFS", "SUMIFS", "COUNTIFS", "TRIM/PROPER", "XLOOKUP", "IFERROR"],
+    taglineId: "Logika IF/AND/OR & IFS, agregasi SUMIFS, sanitasi teks forensik, tanggal serial EOMONTH, dan XLOOKUP lintas sheet.",
+    focusSkills: ["IF/AND", "IFS", "SUMIFS", "TRIM/PROPER", "EOMONTH", "XLOOKUP"],
     accentVar: "var(--color-ref-1)",
   },
   {
     tier: 3,
     slug: "analytics-pivot",
     titleId: "Tier 3 — Structured Analytics, Pivot & Executive KPI",
-    taglineId: "Analisis margin, aging piutang, Pareto kontribusi cabang, serta Pivot Table & Slicer interaktif.",
-    focusSkills: ["Mixed Ref", "Margin %", "Aging", "Pivot Table", "Slicers"],
+    taglineId: "Analisis margin, aging piutang, statistik MEDIAN/STDEV.S/LARGE, Pareto cabang, serta Pivot Table & Slicer.",
+    focusSkills: ["Margin %", "MEDIAN", "STDEV.S", "LARGE", "Pivot Table", "Slicers"],
     accentVar: "var(--color-ref-3)",
   },
   {
     tier: 4,
     slug: "excel365-etl",
     titleId: "Tier 4 — Modern Excel 365 & Power Query ETL",
-    taglineId: "Dynamic Arrays (FILTER, SORT, UNIQUE, spill #), functional LET/LAMBDA, dan pipeline Power Query.",
-    focusSkills: ["FILTER", "SORT", "UNIQUE", "Spill #", "LET/LAMBDA", "Power Query"],
+    taglineId: "Dynamic Arrays (FILTER, SORT, UNIQUE, TEXTSPLIT, spill #), functional LET/LAMBDA, dan Power Query ETL.",
+    focusSkills: ["FILTER", "SORT", "UNIQUE", "TEXTSPLIT", "LET/LAMBDA", "Power Query"],
     accentVar: "var(--color-ref-5)",
   },
   {
     tier: 5,
     slug: "modeling-automation",
     titleId: "Tier 5 — Financial Modeling, What-If & Automation",
-    taglineId: "Model keuangan 3 tahun, PMT KPR, Goal Seek sensitivitas, Office Scripts TypeScript & Guided VBA.",
-    focusSkills: ["PMT", "Goal Seek", "3-Year Model", "Office Scripts", "Guided VBA", ".xlsx"],
+    taglineId: "Model keuangan 3 tahun, PMT KPR, kelayakan investasi NPV & IRR, Goal Seek, Office Scripts & Guided VBA.",
+    focusSkills: ["PMT", "NPV & IRR", "Goal Seek", "3-Year Model", "Office Scripts", "Guided VBA"],
     accentVar: "var(--color-ref-6)",
   },
 ];
@@ -67,7 +76,7 @@ export const CAREER_LABS: CareerLabMeta[] = [
     titleId: "Finance & Accounting Lab",
     subtitleId: "Rekonsiliasi bank otomatis, simulasi KPR PMT, aging piutang, dan proyeksi laba rugi 3 tahun.",
     targetRole: "Finance / Accounting Analyst",
-    missionSlugs: ["t1-subtotal-ppn", "t3-margin-aging-piutang", "t5-simulasi-kpr-pmt", "t5-capstone-laba-rugi", "t5-capstone-rekonsiliasi-bank"],
+    missionSlugs: ["t1-subtotal-ppn", "t3-margin-aging-piutang", "t5-simulasi-kpr-pmt", "t5-kelayakan-investasi-npv-irr", "t5-capstone-laba-rugi", "t5-capstone-rekonsiliasi-bank"],
     labHref: "/labs/automation",
   },
   {
@@ -75,7 +84,7 @@ export const CAREER_LABS: CareerLabMeta[] = [
     titleId: "Data & Business Analyst Lab",
     subtitleId: "Pivot multi-dimensi, Dynamic Arrays FILTER+SORT+UNIQUE, dan pipeline ETL Power Query.",
     targetRole: "BI / Data Analyst",
-    missionSlugs: ["t2-sumifs-cabang", "t3-pareto-kontribusi-cabang", "t4-dynamic-filter-sort", "t4-unique-spill-count"],
+    missionSlugs: ["t2-sumifs-cabang", "t3-statistik-bisnis-median-stdev", "t3-pareto-kontribusi-cabang", "t4-dynamic-filter-sort", "t4-unique-spill-count", "t4-textsplit-ekstrak-sku"],
     labHref: "/labs/pivot",
   },
   {
@@ -83,7 +92,7 @@ export const CAREER_LABS: CareerLabMeta[] = [
     titleId: "HR & People Operations Lab",
     subtitleId: "Penentuan grade & bonus IFS, pembersihan data karyawan, dan otomasi evaluasi skrip.",
     targetRole: "HR / People Analytics",
-    missionSlugs: ["t1-komisi-absolut-f4", "t2-grade-kelulusan-ifs", "t2-pembersihan-teks-pelanggan", "t4-let-pph-diskon"],
+    missionSlugs: ["t1-komisi-absolut-f4", "t2-if-dasar-and-or", "t2-grade-kelulusan-ifs", "t2-pembersihan-teks-pelanggan", "t4-let-pph-diskon"],
     labHref: "/labs/automation",
   },
   {
@@ -91,12 +100,343 @@ export const CAREER_LABS: CareerLabMeta[] = [
     titleId: "Sales, Supply Chain & UMKM Ops",
     subtitleId: "Rekap kas harian kafe, pencocokan SKU master produk, dan pembersihan ekspor POS.",
     targetRole: "Operations / UMKM Lead",
-    missionSlugs: ["t1-rekap-kas-kafe", "t2-xlookup-master-produk", "clinic-spasi-na", "clinic-vlookup-approx"],
+    missionSlugs: ["t0-anatomi-sel-aritmatika", "t0-pemdas-kurung-diskon", "t1-rekap-kas-kafe", "t2-tanggal-jatuh-tempo-eomonth", "t2-xlookup-master-produk", "clinic-spasi-na", "clinic-vlookup-approx"],
     labHref: "/labs/power-query",
   },
 ];
 
-export const MISSIONS: MissionDefinition[] = [
+type RawMissionDefinition = Omit<MissionDefinition, "deepLesson">;
+
+const RAW_MISSIONS: RawMissionDefinition[] = [
+  // ===================== TIER 0: EXCEL DARI NOL MUTLAK =====================
+  {
+    id: "t0-anatomi-sel-aritmatika",
+    slug: "t0-anatomi-sel-aritmatika",
+    tier: 0,
+    moduleCode: "0.1",
+    trackSlug: "zero-to-hero",
+    mode: "guided",
+    titleId: "Langkah Pertama: Anatomi Sel & Rumus Aritmatika",
+    subtitleId: "Kenali alamat sel (B2, B3, B4) dan ubah Excel menjadi kalkulator kasir dengan tanda '='.",
+    businessContextMd:
+      "**Selamat datang di hari pertama Excel!** Anda mencatat pemasukan dan pengeluaran harian **Warung Maju**. Di sel `B5`, hitung **Laba Kas Bersih** dengan menjumlahkan `B2` (Tunai) + `B3` (QRIS) lalu dikurangi `B4` (Biaya Ops).",
+    skillWeights: { formulas: 0.9, speed_shortcuts: 0.1 },
+    estimatedMinutes: 4,
+    tags: ["Pemula Nol", "Anatomi Sel", "Operator + -"],
+    initialWorkbook: {
+      activeSheet: "KasWarung",
+      sheets: [
+        {
+          name: "KasWarung",
+          rows: 7,
+          cols: 4,
+          cells: {
+            A1: { raw: "Komponen Kas", header: true, bold: true },
+            B1: { raw: "Nominal", header: true, bold: true, align: "right" },
+            A2: { raw: "Omzet Tunai" },
+            B2: { raw: 450000, format: "currency_idr", align: "right" },
+            A3: { raw: "Omzet QRIS" },
+            B3: { raw: 350000, format: "currency_idr", align: "right" },
+            A4: { raw: "Biaya Operasional" },
+            B4: { raw: 220000, format: "currency_idr", align: "right" },
+            A5: { raw: "Laba Kas Bersih", bold: true },
+            B5: { raw: null, format: "currency_idr", bold: true, align: "right" },
+          },
+        },
+      ],
+    },
+    steps: [
+      {
+        id: "s1",
+        titleId: "Tulis rumus kas bersih di B5 diawali '='",
+        targetRange: "B5",
+        instructionMd:
+          "Klik sel `B5`, awali dengan tanda `=`, lalu jumlahkan `B2` dan `B3` dan kurangi `B4`: `=B2+B3-B4`.",
+        staticHints: [
+          "Rumus Excel selalu wajib diawali karakter sama dengan (=).",
+          "Gunakan alamat sel B2, B3, dan B4 — jangan mengetik angka 450000 secara manual.",
+          "=❬tunai❭+❬qris❭-❬biaya_ops❭",
+        ],
+      },
+    ],
+    gradingRules: {
+      sheet: "KasWarung",
+      targetCells: ["B5"],
+      expectedValues: { B5: 580000 },
+      expectedFormulasCanonical: { B5: "=B2+B3-B4" },
+      hiddenTestSeeds: [
+        {
+          seedName: "Omzet Tunai bertambah Rp 50.000",
+          cellPatches: { B2: 500000 },
+          expectedValues: { B5: 630000 },
+        },
+      ],
+      astChecks: {
+        forbiddenNumericLiterals: [450000, 350000, 220000, 580000],
+      },
+      efficiencyTarget: { maxHintsStage: 2 },
+    },
+  },
+  {
+    id: "t0-pemdas-kurung-diskon",
+    slug: "t0-pemdas-kurung-diskon",
+    tier: 0,
+    moduleCode: "0.2",
+    trackSlug: "zero-to-hero",
+    mode: "guided",
+    titleId: "Prioritas Operasi (PEMDAS) & Tanda Kurung",
+    subtitleId: "Pahami mengapa (Harga - Potongan) * Qty memberi hasil berbeda drastis dibanding tanpa kurung.",
+    businessContextMd:
+      "Pelanggan toko alat tulis mendapat **Potongan per unit** (`C2:C3`). Hitung **Total Bayar** di `E2:E3` dengan mengurangi Harga Satuan (`B`) dengan Potongan (`C`) *lebih dulu*, lalu mengalikannya dengan Qty (`D`).",
+    skillWeights: { formulas: 0.9, speed_shortcuts: 0.1 },
+    estimatedMinutes: 5,
+    tags: ["Pemula Nol", "PEMDAS", "Tanda Kurung"],
+    initialWorkbook: {
+      activeSheet: "Diskon",
+      sheets: [
+        {
+          name: "Diskon",
+          rows: 6,
+          cols: 5,
+          cells: {
+            A1: { raw: "Item", header: true, bold: true },
+            B1: { raw: "Harga Satuan", header: true, bold: true, align: "right" },
+            C1: { raw: "Potongan/Unit", header: true, bold: true, align: "right" },
+            D1: { raw: "Qty", header: true, bold: true, align: "right" },
+            E1: { raw: "Total Bayar", header: true, bold: true, align: "right" },
+            A2: { raw: "Kertas A4 Rim" },
+            B2: { raw: 100000, format: "currency_idr", align: "right" },
+            C2: { raw: 15000, format: "currency_idr", align: "right" },
+            D2: { raw: 4, align: "right" },
+            E2: { raw: null, format: "currency_idr", align: "right" },
+            A3: { raw: "Tinta Printer" },
+            B3: { raw: 60000, format: "currency_idr", align: "right" },
+            C3: { raw: 10000, format: "currency_idr", align: "right" },
+            D3: { raw: 3, align: "right" },
+            E3: { raw: null, format: "currency_idr", align: "right" },
+          },
+        },
+      ],
+    },
+    steps: [
+      {
+        id: "s1",
+        titleId: "Hitung Total Bayar pakai kurung eksplisit di E2:E3",
+        targetRange: "E2:E3",
+        instructionMd:
+          "Di `E2` tulis `=(B2-C2)*D2` agar pengurangan dievaluasi sebelum perkalian, lalu autofill ke `E3`.",
+        staticHints: [
+          "Tanpa kurung, Excel mengalikan C2*D2 terlebih dahulu sesuai aturan PEMDAS.",
+          "Bungkus selisih Harga dan Potongan dalam tanda kurung (...), lalu kalikan Qty.",
+          "=(❬harga❭-❬potongan❭)*❬qty❭",
+        ],
+      },
+    ],
+    gradingRules: {
+      sheet: "Diskon",
+      targetCells: ["E2", "E3"],
+      expectedValues: { E2: 340000, E3: 150000 },
+      expectedFormulasCanonical: { E2: "=(B2-C2)*D2", E3: "=(B3-C3)*D3" },
+      hiddenTestSeeds: [
+        {
+          seedName: "Potongan Kertas A4 naik menjadi Rp 20.000",
+          cellPatches: { C2: 20000 },
+          expectedValues: { E2: 320000 },
+        },
+      ],
+      astChecks: {
+        requireAnchorInvarianceOnRange: "E2:E3",
+        forbiddenNumericLiterals: [100000, 15000, 4, 340000],
+      },
+      efficiencyTarget: { maxHintsStage: 2 },
+    },
+  },
+  {
+    id: "t0-referensi-relatif-autofill",
+    slug: "t0-referensi-relatif-autofill",
+    tier: 0,
+    moduleCode: "0.3",
+    trackSlug: "zero-to-hero",
+    mode: "guided",
+    titleId: "Referensi Relatif & Kekuatan Autofill",
+    subtitleId: "Tulis 1 rumus sekali saja di D2, lalu biarkan Excel menggeser baris otomatis ke D3:D5.",
+    businessContextMd:
+      "Rekap belanja perlengkapan kantor memiliki 4 baris item. Di `D2`, tulis rumus perkalian `Qty` (`B2`) × `Harga` (`C2`), lalu gunakan **Fill Handle** (atau `Ctrl+D`) untuk mengisi `D3:D5` dalam 1 detik.",
+    skillWeights: { formulas: 0.75, speed_shortcuts: 0.25 },
+    estimatedMinutes: 4,
+    tags: ["Pemula Nol", "Referensi Relatif", "Autofill"],
+    initialWorkbook: {
+      activeSheet: "Belanja",
+      sheets: [
+        {
+          name: "Belanja",
+          rows: 7,
+          cols: 4,
+          cells: {
+            A1: { raw: "Perlengkapan", header: true, bold: true },
+            B1: { raw: "Qty", header: true, bold: true, align: "right" },
+            C1: { raw: "Harga", header: true, bold: true, align: "right" },
+            D1: { raw: "Subtotal", header: true, bold: true, align: "right" },
+            A2: { raw: "Pulpen Box" },
+            B2: { raw: 3, align: "right" },
+            C2: { raw: 18000, format: "currency_idr", align: "right" },
+            D2: { raw: null, format: "currency_idr", align: "right" },
+            A3: { raw: "Map Plastik" },
+            B3: { raw: 2, align: "right" },
+            C3: { raw: 42000, format: "currency_idr", align: "right" },
+            D3: { raw: null, format: "currency_idr", align: "right" },
+            A4: { raw: "Lakban Bening" },
+            B4: { raw: 5, align: "right" },
+            C4: { raw: 15000, format: "currency_idr", align: "right" },
+            D4: { raw: null, format: "currency_idr", align: "right" },
+            A5: { raw: "Kertas Thermal" },
+            B5: { raw: 10, align: "right" },
+            C5: { raw: 11000, format: "currency_idr", align: "right" },
+            D5: { raw: null, format: "currency_idr", align: "right" },
+          },
+        },
+      ],
+    },
+    steps: [
+      {
+        id: "s1",
+        titleId: "Tulis =B2*C2 di D2 lalu tarik autofill hingga D5",
+        targetRange: "D2:D5",
+        instructionMd:
+          "Tulis rumus perkalian relatif di `D2`, lalu drag kotak kecil di kanan bawah sel `D2` turun sampai `D5`.",
+        staticHints: [
+          "Referensi tanpa simbol $ akan otomatis bergeser mengikuti baris saat ditarik ke bawah.",
+          "Kalikan Qty di kolom B dengan Harga di kolom C pada baris 2.",
+          "=❬qty_baris❭*❬harga_baris❭",
+        ],
+      },
+    ],
+    gradingRules: {
+      sheet: "Belanja",
+      targetCells: ["D2", "D3", "D4", "D5"],
+      expectedValues: { D2: 54000, D3: 84000, D4: 75000, D5: 110000 },
+      expectedFormulasCanonical: {
+        D2: "=B2*C2",
+        D3: "=B3*C3",
+        D4: "=B4*C4",
+        D5: "=B5*C5",
+      },
+      hiddenTestSeeds: [
+        {
+          seedName: "Qty Lakban bertambah menjadi 10",
+          cellPatches: { B4: 10 },
+          expectedValues: { D4: 150000 },
+        },
+      ],
+      astChecks: {
+        requireAnchorInvarianceOnRange: "D2:D5",
+        forbiddenNumericLiterals: [54000, 84000, 75000, 110000],
+      },
+      efficiencyTarget: { maxHintsStage: 2 },
+    },
+  },
+  {
+    id: "t0-agregat-pertama-sum-avg",
+    slug: "t0-agregat-pertama-sum-avg",
+    tier: 0,
+    moduleCode: "Boss 0",
+    trackSlug: "zero-to-hero",
+    mode: "guided",
+    isBoss: true,
+    titleId: "Boss Tier 0 — Fungsi Statistik Pertama (SUM, AVERAGE, MIN, MAX)",
+    subtitleId: "Rangkum pengeluaran 7 hari hanya dengan notasi rentang B2:B8 tanpa menjumlah satu-satu.",
+    businessContextMd:
+      "**Ujian kelulusan Tier 0!** Hitung ringkasan pengeluaran mingguan pada rentang `B2:B8`: Total di `D2` (`SUM`), Rata-rata harian di `D3` (`AVERAGE`), Pengeluaran Terendah di `D4` (`MIN`), dan Tertinggi di `D5` (`MAX`).",
+    skillWeights: { formulas: 0.85, pivot_analytics: 0.15 },
+    estimatedMinutes: 6,
+    tags: ["Boss Tier 0", "SUM", "AVERAGE", "MIN", "MAX"],
+    initialWorkbook: {
+      activeSheet: "Mingguan",
+      sheets: [
+        {
+          name: "Mingguan",
+          rows: 9,
+          cols: 5,
+          cells: {
+            A1: { raw: "Hari", header: true, bold: true },
+            B1: { raw: "Pengeluaran", header: true, bold: true, align: "right" },
+            C1: { raw: "Metrik Ringkasan", header: true, bold: true },
+            D1: { raw: "Nilai", header: true, bold: true, align: "right" },
+            A2: { raw: "Senin" },
+            B2: { raw: 45000, format: "currency_idr", align: "right" },
+            C2: { raw: "Total 7 Hari", bold: true },
+            D2: { raw: null, format: "currency_idr", bold: true, align: "right" },
+            A3: { raw: "Selasa" },
+            B3: { raw: 50000, format: "currency_idr", align: "right" },
+            C3: { raw: "Rata-rata / Hari", bold: true },
+            D3: { raw: null, format: "currency_idr", bold: true, align: "right" },
+            A4: { raw: "Rabu" },
+            B4: { raw: 40000, format: "currency_idr", align: "right" },
+            C4: { raw: "Paling Hemat (Min)", bold: true },
+            D4: { raw: null, format: "currency_idr", bold: true, align: "right" },
+            A5: { raw: "Kamis" },
+            B5: { raw: 65000, format: "currency_idr", align: "right" },
+            C5: { raw: "Paling Boros (Max)", bold: true },
+            D5: { raw: null, format: "currency_idr", bold: true, align: "right" },
+            A6: { raw: "Jumat" },
+            B6: { raw: 55000, format: "currency_idr", align: "right" },
+            A7: { raw: "Sabtu" },
+            B7: { raw: 80000, format: "currency_idr", align: "right" },
+            A8: { raw: "Minggu" },
+            B8: { raw: 65000, format: "currency_idr", align: "right" },
+          },
+        },
+      ],
+    },
+    steps: [
+      {
+        id: "s1",
+        titleId: "Hitung Total (D2) dan Rata-rata (D3)",
+        targetRange: "D2:D3",
+        instructionMd: "Di `D2` gunakan `=SUM(B2:B8)` dan di `D3` gunakan `=AVERAGE(B2:B8)`.",
+        staticHints: [
+          "Gunakan tanda titik dua (:) untuk menyebut seluruh rentang dari B2 sampai B8.",
+          "Fungsi total adalah SUM(...) dan fungsi rata-rata adalah AVERAGE(...).",
+          "D2: =SUM(❬rentang❭) | D3: =AVERAGE(❬rentang❭)",
+        ],
+      },
+      {
+        id: "s2",
+        titleId: "Temukan Pengeluaran Terendah (D4) dan Tertinggi (D5)",
+        targetRange: "D4:D5",
+        instructionMd: "Di `D4` gunakan `=MIN(B2:B8)` dan di `D5` gunakan `=MAX(B2:B8)`.",
+        staticHints: [
+          "MIN mencari nilai paling kecil, MAX mencari nilai paling besar.",
+          "Masukkan rentang yang sama (B2:B8) ke dalam kedua fungsi.",
+          "D4: =MIN(❬rentang❭) | D5: =MAX(❬rentang❭)",
+        ],
+      },
+    ],
+    gradingRules: {
+      sheet: "Mingguan",
+      targetCells: ["D2", "D3", "D4", "D5"],
+      expectedValues: { D2: 400000, D3: 57142.857142857145, D4: 40000, D5: 80000 },
+      expectedFormulasCanonical: {
+        D2: "=SUM(B2:B8)",
+        D3: "=AVERAGE(B2:B8)",
+        D4: "=MIN(B2:B8)",
+        D5: "=MAX(B2:B8)",
+      },
+      hiddenTestSeeds: [
+        {
+          seedName: "Pengeluaran Jumat naik menjadi Rp 75.000",
+          cellPatches: { B6: 75000 },
+          expectedValues: { D2: 420000, D3: 60000 },
+        },
+      ],
+      astChecks: {
+        requiredFunctions: ["SUM", "AVERAGE", "MIN", "MAX"],
+        forbiddenNumericLiterals: [400000, 40000, 80000],
+      },
+      efficiencyTarget: { maxHintsStage: 2 },
+    },
+  },
+
   // ===================== TIER 1 =====================
   {
     id: "t1-subtotal-ppn",
@@ -388,7 +728,261 @@ export const MISSIONS: MissionDefinition[] = [
     },
   },
 
+  {
+    id: "t1-mixed-ref-matriks-diskon",
+    slug: "t1-mixed-ref-matriks-diskon",
+    tier: 1,
+    moduleCode: "1.5",
+    trackSlug: "foundations",
+    mode: "guided",
+    titleId: "Referensi Campuran ($A2 & B$1): Matriks Harga 2D",
+    subtitleId: "Isi tabel harga diskon 3×3 hanya dengan SATU rumus campuran yang ditarik ke kanan dan ke bawah.",
+    businessContextMd:
+      "Anda menyusun daftar harga promo untuk 3 paket produk (`A2:A4`) dengan 3 level diskon di baris header (`B1:D1`). Tulis **SATU rumus referensi campuran** di `B2` (`=$A2*(1-B$1)`), lalu salin ke seluruh area `B2:D4`!",
+    skillWeights: { formulas: 0.8, speed_shortcuts: 0.2 },
+    estimatedMinutes: 6,
+    tags: ["Mixed Reference", "F4 2×/3×", "Matriks 2D"],
+    initialWorkbook: {
+      activeSheet: "Matriks",
+      sheets: [
+        {
+          name: "Matriks",
+          rows: 6,
+          cols: 5,
+          cells: {
+            A1: { raw: "Harga Dasar", header: true, bold: true },
+            B1: { raw: 0.1, header: true, format: "percent", bold: true, align: "right" },
+            C1: { raw: 0.2, header: true, format: "percent", bold: true, align: "right" },
+            D1: { raw: 0.3, header: true, format: "percent", bold: true, align: "right" },
+            A2: { raw: 100000, format: "currency_idr", bold: true, align: "right" },
+            A3: { raw: 250000, format: "currency_idr", bold: true, align: "right" },
+            A4: { raw: 400000, format: "currency_idr", bold: true, align: "right" },
+            B2: { raw: null, format: "currency_idr", align: "right" },
+            C2: { raw: null, format: "currency_idr", align: "right" },
+            D2: { raw: null, format: "currency_idr", align: "right" },
+            B3: { raw: null, format: "currency_idr", align: "right" },
+            C3: { raw: null, format: "currency_idr", align: "right" },
+            D3: { raw: null, format: "currency_idr", align: "right" },
+            B4: { raw: null, format: "currency_idr", align: "right" },
+            C4: { raw: null, format: "currency_idr", align: "right" },
+            D4: { raw: null, format: "currency_idr", align: "right" },
+          },
+        },
+      ],
+    },
+    steps: [
+      {
+        id: "s1",
+        titleId: "Kunci kolom A ($A2) dan baris 1 (B$1) di B2 lalu autofill ke B2:D4",
+        targetRange: "B2:D4",
+        instructionMd:
+          "Di `B2`, tulis `=$A2*(1-B$1)` (tekan `F4` 3× pada `A2` dan `F4` 2× pada `B1`), lalu isi ke kanan hingga `D2` dan ke bawah hingga `B4:D4`.",
+        staticHints: [
+          "Tahan huruf A agar harga dasar tidak bergeser ke kolom B/C saat disalin ke kanan; tahan angka 1 agar diskon tetap di baris 1 saat disalin ke bawah.",
+          "Rumus campuran: kolom-terkunci dikali (1 - baris-terkunci).",
+          "=$❬kolom_harga❭*(1-❬baris_diskon❭)",
+        ],
+      },
+    ],
+    gradingRules: {
+      sheet: "Matriks",
+      targetCells: ["B2", "C2", "D2", "B3", "C3", "D3", "B4", "C4", "D4"],
+      expectedValues: {
+        B2: 90000,
+        C2: 80000,
+        D2: 70000,
+        B3: 225000,
+        C3: 200000,
+        D3: 175000,
+        B4: 360000,
+        C4: 320000,
+        D4: 280000,
+      },
+      expectedFormulasCanonical: {
+        B2: "=$A2*(1-B$1)",
+        C2: "=$A2*(1-C$1)",
+        D2: "=$A2*(1-D$1)",
+        B3: "=$A3*(1-B$1)",
+        C3: "=$A3*(1-C$1)",
+        D3: "=$A3*(1-D$1)",
+        B4: "=$A4*(1-B$1)",
+        C4: "=$A4*(1-C$1)",
+        D4: "=$A4*(1-D$1)",
+      },
+      hiddenTestSeeds: [
+        {
+          seedName: "Diskon kolom C diubah menjadi 25%",
+          cellPatches: { C1: 0.25 },
+          expectedValues: { C2: 75000, C3: 187500 },
+        },
+      ],
+      astChecks: {
+        requireAnchorInvarianceOnRange: "B2:D4",
+        forbiddenNumericLiterals: [0.1, 0.2, 0.3, 100000, 250000, 400000],
+      },
+      efficiencyTarget: { maxHintsStage: 2 },
+    },
+  },
   // ===================== TIER 2 =====================
+  {
+    id: "t2-if-dasar-and-or",
+    slug: "t2-if-dasar-and-or",
+    tier: 2,
+    moduleCode: "2.1a",
+    trackSlug: "logical-lookup",
+    mode: "guided",
+    titleId: "Logika Biner IF & Konjungsi AND",
+    subtitleId: "Otomasi keputusan persetujuan beasiswa dengan 2 syarat wajib sekaligus.",
+    businessContextMd:
+      "Kandidat beasiswa bootcamp dinyatakan **\"Lolos\"** HANYA jika **Skor >= 75** (`B2`) **DAN** **Absen <= 2** (`C2`). Selain itu tampilkan **\"Tinjau\"**. Tulis rumus `IF(AND(...))` di `D2:D5`.",
+    skillWeights: { formulas: 0.85, data_cleaning: 0.15 },
+    estimatedMinutes: 5,
+    tags: ["IF", "AND", "Logika Boolean"],
+    initialWorkbook: {
+      activeSheet: "Seleksi",
+      sheets: [
+        {
+          name: "Seleksi",
+          rows: 7,
+          cols: 4,
+          cells: {
+            A1: { raw: "Kandidat", header: true, bold: true },
+            B1: { raw: "Skor", header: true, bold: true, align: "right" },
+            C1: { raw: "Absen", header: true, bold: true, align: "right" },
+            D1: { raw: "Keputusan", header: true, bold: true, align: "center" },
+            A2: { raw: "Andi" },
+            B2: { raw: 82, align: "right" },
+            C2: { raw: 1, align: "right" },
+            D2: { raw: null, align: "center" },
+            A3: { raw: "Bima" },
+            B3: { raw: 90, align: "right" },
+            C3: { raw: 4, align: "right" },
+            D3: { raw: null, align: "center" },
+            A4: { raw: "Citra" },
+            B4: { raw: 74, align: "right" },
+            C4: { raw: 0, align: "right" },
+            D4: { raw: null, align: "center" },
+            A5: { raw: "Dina" },
+            B5: { raw: 75, align: "right" },
+            C5: { raw: 2, align: "right" },
+            D5: { raw: null, align: "center" },
+          },
+        },
+      ],
+    },
+    steps: [
+      {
+        id: "s1",
+        titleId: "Gabungkan AND() di dalam IF() pada D2:D5",
+        targetRange: "D2:D5",
+        instructionMd:
+          "Di `D2`, tulis `=IF(AND(B2>=75,C2<=2),\"Lolos\",\"Tinjau\")` lalu autofill ke `D5`.",
+        staticHints: [
+          "AND(syarat1, syarat2) bernilai TRUE hanya bila kedua syarat terpenuhi.",
+          "Masukkan AND(...) sebagai argumen pertama fungsi IF().",
+          '=IF(AND(❬skor_ok❭, ❬absen_ok❭), "Lolos", "Tinjau")',
+        ],
+      },
+    ],
+    gradingRules: {
+      sheet: "Seleksi",
+      targetCells: ["D2", "D3", "D4", "D5"],
+      expectedValues: { D2: "Lolos", D3: "Tinjau", D4: "Tinjau", D5: "Lolos" },
+      expectedFormulasCanonical: {
+        D2: '=IF(AND(B2>=75,C2<=2),"Lolos","Tinjau")',
+        D3: '=IF(AND(B3>=75,C3<=2),"Lolos","Tinjau")',
+        D4: '=IF(AND(B4>=75,C4<=2),"Lolos","Tinjau")',
+        D5: '=IF(AND(B5>=75,C5<=2),"Lolos","Tinjau")',
+      },
+      hiddenTestSeeds: [
+        {
+          seedName: "Bima memperbaiki absen menjadi 2",
+          cellPatches: { C3: 2 },
+          expectedValues: { D3: "Lolos" },
+        },
+      ],
+      astChecks: {
+        requiredFunctions: ["IF", "AND"],
+        requireAnchorInvarianceOnRange: "D2:D5",
+      },
+      efficiencyTarget: { maxHintsStage: 2 },
+    },
+  },
+  {
+    id: "t2-tanggal-jatuh-tempo-eomonth",
+    slug: "t2-tanggal-jatuh-tempo-eomonth",
+    tier: 2,
+    moduleCode: "2.5",
+    trackSlug: "logical-lookup",
+    mode: "guided",
+    titleId: "Sistem Tanggal Serial & Jatuh Tempo EOMONTH",
+    subtitleId: "Hitung tanggal akhir bulan jatuh tempo faktur secara presisi termasuk tahun kabisat.",
+    businessContextMd:
+      "Kebijakan tagihan klien mewajibkan pembayaran pada **akhir bulan ke-N setelah tanggal faktur** (`B2:B4` bulan). Gunakan **`EOMONTH`** pada `C2:C4` agar tanggal akhir Februari (28/29 hari) dan bulan 30/31 hari tidak pernah meleset.",
+    skillWeights: { formulas: 0.8, data_cleaning: 0.2 },
+    estimatedMinutes: 5,
+    tags: ["Tanggal Serial", "DATE", "EOMONTH"],
+    initialWorkbook: {
+      activeSheet: "Faktur",
+      sheets: [
+        {
+          name: "Faktur",
+          rows: 6,
+          cols: 4,
+          cells: {
+            A1: { raw: "Tgl Faktur", header: true, bold: true },
+            B1: { raw: "Tenor (Bulan)", header: true, bold: true, align: "right" },
+            C1: { raw: "Jatuh Tempo", header: true, bold: true },
+            A2: { raw: "=DATE(2026,1,15)", format: "date" },
+            B2: { raw: 1, align: "right" },
+            C2: { raw: null, format: "date", bold: true },
+            A3: { raw: "=DATE(2026,1,20)", format: "date" },
+            B3: { raw: 2, align: "right" },
+            C3: { raw: null, format: "date", bold: true },
+            A4: { raw: "=DATE(2026,2,10)", format: "date" },
+            B4: { raw: 0, align: "right" },
+            C4: { raw: null, format: "date", bold: true },
+          },
+        },
+      ],
+    },
+    steps: [
+      {
+        id: "s1",
+        titleId: "Gunakan EOMONTH(start_date, months) di C2:C4",
+        targetRange: "C2:C4",
+        instructionMd:
+          "Di `C2`, tulis `=EOMONTH(A2,B2)` lalu autofill ke `C4`. Amati hasilnya otomatis jatuh pada 28 Feb & 31 Mar.",
+        staticHints: [
+          "Menambah +30 hari meleset di Februari; pakai fungsi kalender EOMONTH.",
+          "Argumen pertama adalah tanggal faktur (A2), argumen kedua adalah jumlah bulan geser (B2).",
+          "=EOMONTH(❬tgl_awal❭, ❬jml_bulan❭)",
+        ],
+      },
+    ],
+    gradingRules: {
+      sheet: "Faktur",
+      targetCells: ["C2", "C3", "C4"],
+      expectedValues: { C2: 46081, C3: 46112, C4: 46081 },
+      expectedFormulasCanonical: {
+        C2: "=EOMONTH(A2,B2)",
+        C3: "=EOMONTH(A3,B3)",
+        C4: "=EOMONTH(A4,B4)",
+      },
+      hiddenTestSeeds: [
+        {
+          seedName: "Tenor Faktur 3 dinaikkan menjadi 1 bulan",
+          cellPatches: { B4: 1 },
+          expectedValues: { C4: 46112 },
+        },
+      ],
+      astChecks: {
+        requiredFunctions: ["EOMONTH"],
+        requireAnchorInvarianceOnRange: "C2:C4",
+      },
+      efficiencyTarget: { maxHintsStage: 2 },
+    },
+  },
   {
     id: "t2-grade-kelulusan-ifs",
     slug: "t2-grade-kelulusan-ifs",
@@ -1002,6 +1596,93 @@ export const MISSIONS: MissionDefinition[] = [
     },
   },
 
+  {
+    id: "t3-statistik-bisnis-median-stdev",
+    slug: "t3-statistik-bisnis-median-stdev",
+    tier: 3,
+    moduleCode: "3.2",
+    trackSlug: "analytics-pivot",
+    mode: "guided",
+    titleId: "Statistik Bisnis: MEDIAN, STDEV.S & LARGE (Anti-Outlier)",
+    subtitleId: "Jangan tertipu AVERAGE saat ada 1 pesanan proyek raksasa — ukur nilai tengah & volatilitas.",
+    businessContextMd:
+      "Penjualan 7 hari memiliki 1 angka ekstrem (`Rp 130 juta` di hari ke-7). Pada `B2:B8`, hitung **Nilai Tengah (`MEDIAN`)** di `D2`, **Simpangan Baku Sampel (`STDEV.S`)** di `D3`, dan **Omzet Terbesar Ke-2 (`LARGE`)** di `D4`.",
+    skillWeights: { formulas: 0.65, pivot_analytics: 0.35 },
+    estimatedMinutes: 6,
+    tags: ["Statistik", "MEDIAN", "STDEV.S", "LARGE"],
+    initialWorkbook: {
+      activeSheet: "Statistik",
+      sheets: [
+        {
+          name: "Statistik",
+          rows: 9,
+          cols: 5,
+          cells: {
+            A1: { raw: "Hari", header: true, bold: true },
+            B1: { raw: "Omzet", header: true, bold: true, align: "right" },
+            C1: { raw: "Metrik Analis", header: true, bold: true },
+            D1: { raw: "Hasil", header: true, bold: true, align: "right" },
+            A2: { raw: "Hari 1" },
+            B2: { raw: 10000000, format: "currency_idr", align: "right" },
+            C2: { raw: "Median (Tahan Outlier)", bold: true },
+            D2: { raw: null, format: "currency_idr", bold: true, align: "right" },
+            A3: { raw: "Hari 2" },
+            B3: { raw: 12000000, format: "currency_idr", align: "right" },
+            C3: { raw: "Std Deviasi (STDEV.S)", bold: true },
+            D3: { raw: null, format: "number", bold: true, align: "right" },
+            A4: { raw: "Hari 3" },
+            B4: { raw: 11000000, format: "currency_idr", align: "right" },
+            C4: { raw: "Top-2 Tertinggi (LARGE)", bold: true },
+            D4: { raw: null, format: "currency_idr", bold: true, align: "right" },
+            A5: { raw: "Hari 4" },
+            B5: { raw: 13000000, format: "currency_idr", align: "right" },
+            A6: { raw: "Hari 5" },
+            B6: { raw: 12000000, format: "currency_idr", align: "right" },
+            A7: { raw: "Hari 6" },
+            B7: { raw: 14000000, format: "currency_idr", align: "right" },
+            A8: { raw: "Hari 7 (Proyek)" },
+            B8: { raw: 130000000, format: "currency_idr", align: "right" },
+          },
+        },
+      ],
+    },
+    steps: [
+      {
+        id: "s1",
+        titleId: "Hitung MEDIAN (D2), STDEV.S (D3), dan LARGE peringkat ke-2 (D4)",
+        targetRange: "D2:D4",
+        instructionMd:
+          "Isi `D2` dengan `=MEDIAN(B2:B8)`, `D3` dengan `=STDEV.S(B2:B8)`, dan `D4` dengan `=LARGE(B2:B8,2)`.",
+        staticHints: [
+          "Gunakan rentang B2:B8 untuk ketiga fungsi statistik ini.",
+          "LARGE membutuhkan argumen kedua berupa peringkat k (angka 2 untuk terbesar kedua).",
+          "D2: =MEDIAN(❬range❭) | D3: =STDEV.S(❬range❭) | D4: =LARGE(❬range❭, 2)",
+        ],
+      },
+    ],
+    gradingRules: {
+      sheet: "Statistik",
+      targetCells: ["D2", "D3", "D4"],
+      expectedValues: { D2: 12000000, D3: 44618488.587, D4: 14000000 },
+      expectedFormulasCanonical: {
+        D2: "=MEDIAN(B2:B8)",
+        D3: "=STDEV.S(B2:B8)",
+        D4: "=LARGE(B2:B8,2)",
+      },
+      hiddenTestSeeds: [
+        {
+          seedName: "Outlier Hari 7 dinormalkan menjadi 15 juta",
+          cellPatches: { B8: 15000000 },
+          expectedValues: { D2: 12000000, D4: 14000000 },
+        },
+      ],
+      astChecks: {
+        requiredFunctions: ["MEDIAN", "STDEV.S", "LARGE"],
+        forbiddenNumericLiterals: [12000000, 14000000],
+      },
+      efficiencyTarget: { maxHintsStage: 2 },
+    },
+  },
   // ===================== TIER 4 =====================
   {
     id: "t4-dynamic-filter-sort",
@@ -1263,6 +1944,99 @@ export const MISSIONS: MissionDefinition[] = [
     },
   },
 
+  {
+    id: "t4-textsplit-ekstrak-sku",
+    slug: "t4-textsplit-ekstrak-sku",
+    tier: 4,
+    moduleCode: "4.3",
+    trackSlug: "excel365-etl",
+    mode: "guided",
+    titleId: "Modern Text Parsing: TEXTSPLIT, TEXTBEFORE & TEXTAFTER",
+    subtitleId: "Pecah kode invoice dan ekstrak segmen teks Excel 365 tanpa kombinasi MID/FIND yang rumit.",
+    businessContextMd:
+      "Sistem ERP menghasilkan kode gabungan di kolom `A`. Di `B2`, pecah seluruh segmen `\"INV-JKT-2026-0042\"` (`A2`) ke kolom `B2:E2` memakai **`TEXTSPLIT`**. Di `B3` dan `C3`, ekstrak segmen pertama (`TEXTBEFORE`) dan terakhir (`TEXTAFTER`) dari `A3`!",
+    skillWeights: { data_cleaning: 0.7, formulas: 0.3 },
+    estimatedMinutes: 6,
+    tags: ["Excel 365", "TEXTSPLIT", "TEXTBEFORE", "TEXTAFTER"],
+    initialWorkbook: {
+      activeSheet: "Parsing",
+      sheets: [
+        {
+          name: "Parsing",
+          rows: 6,
+          cols: 6,
+          cells: {
+            A1: { raw: "Kode Dokumen", header: true, bold: true },
+            B1: { raw: "Segmen 1 / Spill", header: true, bold: true },
+            C1: { raw: "Segmen 2 / Akhir", header: true, bold: true },
+            D1: { raw: "Tahun", header: true, bold: true },
+            E1: { raw: "No Urut", header: true, bold: true },
+            A2: { raw: "INV-JKT-2026-0042" },
+            B2: { raw: null },
+            C2: { raw: null },
+            D2: { raw: null },
+            E2: { raw: null },
+            A3: { raw: "PO-SBY-2026-0088" },
+            B3: { raw: null },
+            C3: { raw: null },
+          },
+        },
+      ],
+    },
+    steps: [
+      {
+        id: "s1",
+        titleId: "Pecah A2 horizontal menggunakan TEXTSPLIT di B2",
+        targetRange: "B2:E2",
+        instructionMd: "Di `B2`, tulis `=TEXTSPLIT(A2,\"-\")` sehingga 4 segmen langsung spill ke `B2:E2`.",
+        staticHints: [
+          "Gunakan tanda hubung \"-\" sebagai pemisah (delimiter).",
+          "Pastikan sel C2:E2 tetap kosong supaya spill tidak terhalang.",
+          '=TEXTSPLIT(❬sel_teks❭, "-")',
+        ],
+      },
+      {
+        id: "s2",
+        titleId: "Ekstrak prefix (B3) dan nomor akhir (C3) dari A3",
+        targetRange: "B3:C3",
+        instructionMd:
+          "Di `B3` tulis `=TEXTBEFORE(A3,\"-\")`, dan di `C3` tulis `=TEXTAFTER(A3,\"-\",-1)` untuk mengambil segmen setelah '-' terakhir.",
+        staticHints: [
+          "Instance_num bernilai -1 pada TEXTAFTER berarti mencari pemisah dari kanan (terakhir).",
+          "Gunakan TEXTBEFORE untuk mengambil teks sebelum '-' pertama.",
+          'B3: =TEXTBEFORE(❬sel❭,"-") | C3: =TEXTAFTER(❬sel❭,"-",-1)',
+        ],
+      },
+    ],
+    gradingRules: {
+      sheet: "Parsing",
+      targetCells: ["B2", "C2", "D2", "E2", "B3", "C3"],
+      expectedValues: {
+        B2: "INV",
+        C2: "JKT",
+        D2: "2026",
+        E2: "0042",
+        B3: "PO",
+        C3: "0088",
+      },
+      expectedFormulasCanonical: {
+        B2: '=TEXTSPLIT(A2,"-")',
+        B3: '=TEXTBEFORE(A3,"-")',
+        C3: '=TEXTAFTER(A3,"-",-1)',
+      },
+      hiddenTestSeeds: [
+        {
+          seedName: "Kode invoice berubah menjadi cabang BDG nomor 0099",
+          cellPatches: { A2: "INV-BDG-2026-0099" },
+          expectedValues: { C2: "BDG", E2: "0099" },
+        },
+      ],
+      astChecks: {
+        requiredFunctions: ["TEXTSPLIT", "TEXTBEFORE", "TEXTAFTER"],
+      },
+      efficiencyTarget: { maxHintsStage: 2 },
+    },
+  },
   // ===================== TIER 5 =====================
   {
     id: "t5-simulasi-kpr-pmt",
@@ -1349,6 +2123,95 @@ export const MISSIONS: MissionDefinition[] = [
     },
   },
 
+  {
+    id: "t5-kelayakan-investasi-npv-irr",
+    slug: "t5-kelayakan-investasi-npv-irr",
+    tier: 5,
+    moduleCode: "5.2",
+    trackSlug: "modeling-automation",
+    mode: "guided",
+    titleId: "Time Value of Money: Kelayakan Investasi (NPV & IRR)",
+    subtitleId: "Evaluasi investasi mesin Rp 100 juta dan hindari jebakan Tahun-0 di fungsi NPV() Excel.",
+    businessContextMd:
+      "Manajemen mempertimbangkan membeli mesin baru seharga `Rp 100 juta` (`B2 = -100.000.000`) dengan proyeksi arus kas Tahun 1–3 di `B3:B5` dan biaya modal (`Discount Rate`) `10%` di `E1`. Hitung **NPV bersih** di `D2` dan **IRR proyek** di `D3`!",
+    skillWeights: { formulas: 0.7, pivot_analytics: 0.3 },
+    estimatedMinutes: 7,
+    tags: ["NPV", "IRR", "Time Value of Money", "DCF"],
+    initialWorkbook: {
+      activeSheet: "Investasi",
+      sheets: [
+        {
+          name: "Investasi",
+          rows: 7,
+          cols: 5,
+          cells: {
+            A1: { raw: "Periode", header: true, bold: true },
+            B1: { raw: "Arus Kas (CF)", header: true, bold: true, align: "right" },
+            C1: { raw: "Evaluasi", header: true, bold: true },
+            D1: { raw: "Discount Rate", header: true, bold: true },
+            E1: { raw: 0.1, format: "percent", bold: true, align: "right" },
+            A2: { raw: "Tahun 0 (Capex)" },
+            B2: { raw: -100000000, format: "currency_idr", align: "right" },
+            C2: { raw: "NPV Bersih", bold: true },
+            D2: { raw: null, format: "currency_idr", bold: true, align: "right" },
+            A3: { raw: "Tahun 1" },
+            B3: { raw: 30000000, format: "currency_idr", align: "right" },
+            C3: { raw: "IRR Proyek", bold: true },
+            D3: { raw: null, format: "percent", bold: true, align: "right" },
+            A4: { raw: "Tahun 2" },
+            B4: { raw: 45000000, format: "currency_idr", align: "right" },
+            A5: { raw: "Tahun 3" },
+            B5: { raw: 60000000, format: "currency_idr", align: "right" },
+          },
+        },
+      ],
+    },
+    steps: [
+      {
+        id: "s1",
+        titleId: "Hitung NPV bersih di D2 (Tahun 1..3 di dalam NPV + Tahun 0 di luar!)",
+        targetRange: "D2",
+        instructionMd: "Di `D2`, tulis `=NPV(E1,B3:B5)+B2`. Jangan masukkan `B2` ke dalam `NPV(...)`!",
+        staticHints: [
+          "Fungsi NPV() di Excel selalu mendiskontokan nilai pertamanya dengan (1+r)^1.",
+          "Masukkan arus kas Tahun 1..3 (B3:B5) ke NPV(E1,...), lalu tambahkan sel Tahun 0 (B2) di luar fungsi.",
+          "=NPV(❬discount_rate❭, ❬cf_1_sampai_3❭)+❬cf_0❭",
+        ],
+      },
+      {
+        id: "s2",
+        titleId: "Hitung IRR proyek di D3 (mencakup Tahun 0 hingga Tahun 3)",
+        targetRange: "D3",
+        instructionMd: "Di `D3`, tulis `=IRR(B2:B5)` untuk menemukan tingkat imbal hasil internal.",
+        staticHints: [
+          "Berbeda dari NPV, fungsi IRR wajib menerima Tahun 0 negatif hingga Tahun 3 sekaligus.",
+          "Masukkan rentang penuh B2:B5 ke fungsi IRR.",
+          "=IRR(❬cf_0_sampai_3❭)",
+        ],
+      },
+    ],
+    gradingRules: {
+      sheet: "Investasi",
+      targetCells: ["D2", "D3"],
+      expectedValues: { D2: 9541697.97145, D3: 0.1476507971 },
+      expectedFormulasCanonical: {
+        D2: "=NPV(E1,B3:B5)+B2",
+        D3: "=IRR(B2:B5)",
+      },
+      hiddenTestSeeds: [
+        {
+          seedName: "Biaya modal naik menjadi 16% (melebihi IRR)",
+          cellPatches: { E1: 0.16 },
+          expectedValues: { D2: -2256140.0631 },
+        },
+      ],
+      astChecks: {
+        requiredFunctions: ["NPV", "IRR"],
+        forbiddenNumericLiterals: [0.1, -100000000, 30000000, 45000000, 60000000],
+      },
+      efficiencyTarget: { maxHintsStage: 2 },
+    },
+  },
   // ===================== BROKEN SHEET CLINIC CASES =====================
   {
     id: "clinic-spasi-na",
@@ -1974,6 +2837,14 @@ export const MISSIONS: MissionDefinition[] = [
     },
   },
 ];
+
+export const MISSIONS: MissionDefinition[] = RAW_MISSIONS.map((m) => {
+  const deepLesson = DEEP_LESSONS_BY_MISSION_ID[m.id];
+  if (!deepLesson) {
+    throw new Error(`Missing DeepLessonSpec for mission: ${m.id}`);
+  }
+  return { ...m, deepLesson };
+});
 
 export function getMissionBySlug(slug: string): MissionDefinition | undefined {
   return MISSIONS.find((m) => m.slug === slug);

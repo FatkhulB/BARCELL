@@ -21,6 +21,7 @@
     "dexie": "^4.0.11",
     "drizzle-orm": "^0.40.0",
     "exceljs": "^4.4.0",
+    "framer-motion": "^15.0.2",
     "hyperformula": "^3.0.0",
     "lucide-react": "^0.475.0",
     "next": "^15.3.0",

@@ -43,7 +43,11 @@ const HERO_BASE: WorkbookSnapshot = {
   ],
 };
 
-export function HeroMiniChallenge() {
+export function HeroMiniChallenge({
+  onSolvedChange,
+}: {
+  onSolvedChange?: (state: { solved: boolean; typing: boolean }) => void;
+}) {
   const { preferences } = useBarcellStore();
   const sep = preferences.argSeparator;
   const [formulaInput, setFormulaInput] = useState("");
@@ -98,9 +102,11 @@ export function HeroMiniChallenge() {
     setFormulaInput(val);
     setRevision((r) => r + 1);
     const norm = localizeToCanonical(val.trim(), sep);
-    if (norm === "=B2*C2" || norm === "=C2*B2") {
+    const isNowSolved = norm === "=B2*C2" || norm === "=C2*B2";
+    if (isNowSolved) {
       playTactileSound("star_win", preferences.audioEnabled);
     }
+    onSolvedChange?.({ solved: isNowSolved, typing: val.trim().length > 0 && !isNowSolved });
   };
 
   return (
@@ -253,10 +259,10 @@ export function HeroMiniChallenge() {
         )}
 
         <Link
-          href="/learn/1/t1-subtotal-ppn"
+          href="/learn/0/t0-anatomi-sel-aritmatika"
           className="inline-flex items-center gap-1 font-bold text-[var(--color-primary)] hover:underline"
         >
-          <span>Lanjut ke Studio Penuh</span>
+          <span>Mulai dari Tier 0 (Nol)</span>
           <ArrowRight className="h-3.5 w-3.5" />
         </Link>
       </div>

@@ -2,7 +2,8 @@
 name: barcell-ui-ux
 description: >-
   Use when styling Barcell pages, implementing Tailwind CSS v4 design tokens, building the
-  resizable Spreadsheet Studio, SVG Data-Flow Connectors, Live Keystroke HUD, Visual Dojo
+  resizable Spreadsheet Studio, DeepConceptPanel, BariMascot SVG companion, framer-motion
+  scroll-driven primitives, SVG Data-Flow Connectors, Live Keystroke HUD, Visual Dojo
   Keyboard, Mobile Smart Formula Deck, accessible Bento charts, or auditing WCAG 2.2 AA contrast.
 ---
 
@@ -31,7 +32,7 @@ Authoritative spec: [`design-system/barcell/MASTER.md`](../../../design-system/b
 1. **Keyboard Escape Routes:** `F6` / `Shift+F6` and `Esc` always escape the spreadsheet grid cleanly with visible `>= 2px` `--color-ring` focus indicators.
 2. **Drag Alternatives (WCAG 2.5.7):** Every drag action (Fill Handle, Pivot Fields, Power Query steps, split divider) MUST have a button or keyboard equivalent.
 3. **Tabular Fallback for Charts:** The 6-Axis Skill Radar includes an accessible `"Lihat sebagai tabel"` toggle.
-4. **Reduced Motion:** `prefers-reduced-motion: reduce` (or the user Settings toggle) freezes SVG connector flow, celebration particles, and error shake.
+4. **Reduced Motion & Kinetic Boundaries:** Wrap the app in `<MotionConfig reducedMotion={preferences.reducedMotion ? "always" : "user"}>`. Keep `framer-motion` scroll reveals, `ParallaxBackdrop`, `ScrollJourneyTimeline`, `SpotlightCard`, `BariMascot`, and `CelebrationBurst` strictly outside individual grid cells so grid interactions stay `0–80ms`.
 
 ## Common Mistakes
 

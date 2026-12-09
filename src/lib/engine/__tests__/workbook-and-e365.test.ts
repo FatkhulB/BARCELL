@@ -180,4 +180,55 @@ describe("Hybrid HyperFormula + Excel 365 AST Pack", () => {
       ]);
     }
   });
+
+  it("formats Excel serial dates cleanly and evaluates MEDIAN, STDEV.S, LARGE, NPV, IRR, and TEXTBEFORE/TEXTAFTER instance_num", () => {
+    const wb: WorkbookSnapshot = {
+      activeSheet: "Lab",
+      sheets: [
+        {
+          name: "Lab",
+          rows: 10,
+          cols: 6,
+          cells: {
+            A1: { raw: "=DATE(2026,1,15)", format: "date" },
+            A2: { raw: "=EOMONTH(A1,1)", format: "date" },
+            B1: { raw: 10 },
+            B2: { raw: 20 },
+            B3: { raw: 30 },
+            B4: { raw: 40 },
+            B5: { raw: 250 },
+            C1: { raw: "=MEDIAN(B1:B5)" },
+            C2: { raw: "=STDEV.S(B1:B5)" },
+            C3: { raw: "=LARGE(B1:B5,2)" },
+            D1: { raw: -100000000 },
+            D2: { raw: 30000000 },
+            D3: { raw: 45000000 },
+            D4: { raw: 60000000 },
+            D5: { raw: 0.1 },
+            E1: { raw: "=NPV(D5,D2:D4)+D1" },
+            E2: { raw: "=IRR(D1:D4)" },
+            F1: { raw: '=TEXTBEFORE("INV-JKT-2026-0042","-",2)' },
+            F2: { raw: '=TEXTAFTER("INV-JKT-2026-0042","-",-1)' },
+            F3: { raw: '=TEXTAFTER("INV-JKT","-",5)' },
+            F4: { raw: '=TEXTBEFORE("INV-JKT","-",0)' },
+          },
+        },
+      ],
+    };
+
+    const res = evaluateWorkbook(wb, ";");
+    const s = res.sheets["Lab"];
+    expect(s.cells["A2"].value).toBe(46081);
+    expect(s.cells["A2"].displayValue).toContain("28");
+    expect(s.cells["A2"].displayValue).toContain("2026");
+    expect(s.cells["C1"].value).toBe(30);
+    expect(Number(s.cells["C2"].value)).toBeCloseTo(101.24228, 3);
+    expect(s.cells["C3"].value).toBe(40);
+    expect(Number(s.cells["E1"].value)).toBeCloseTo(9541697.97, 1);
+    expect(Number(s.cells["E2"].value)).toBeCloseTo(0.14765, 4);
+    expect(s.cells["F1"].value).toBe("INV-JKT");
+    expect(s.cells["F2"].value).toBe("0042");
+    expect(s.cells["F3"].value).toBe("#N/A");
+    expect(s.cells["F4"].value).toBe("#VALUE!");
+  });
 });

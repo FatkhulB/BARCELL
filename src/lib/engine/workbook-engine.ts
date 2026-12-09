@@ -54,6 +54,18 @@ export function formatDisplayValue(
       maximumFractionDigits: 1,
     })}%`;
   }
+  if (format === "date") {
+    // Convert Excel serial date (days since 1899-12-30) to readable Indonesian date
+    if (Number.isFinite(value) && value >= 1 && value < 2958466) {
+      const utcMs = Date.UTC(1899, 11, 30) + Math.round(value) * 86400000;
+      return new Date(utcMs).toLocaleDateString("id-ID", {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+        timeZone: "UTC",
+      });
+    }
+  }
   if (format === "number") {
     return value.toLocaleString(locale, {
       minimumFractionDigits: 0,

@@ -25,6 +25,7 @@ import {
   Zap,
 } from "lucide-react";
 import { useBarcellStore } from "@/lib/storage/store";
+import { ScrollProgressBar } from "@/components/motion/MotionPrimitives";
 import { cn } from "@/lib/utils";
 
 const NAV_LINKS = [
@@ -66,6 +67,12 @@ export function AppNavbar() {
   const openPalette = () => {
     window.dispatchEvent(new CustomEvent("barcell:open-palette"));
   };
+
+  const isStudioViewport =
+    pathname?.startsWith("/learn/") ||
+    pathname?.startsWith("/clinic/") ||
+    pathname?.startsWith("/capstone/") ||
+    pathname === "/exam";
 
   return (
     <header className="sticky top-0 z-40 h-14 border-b border-[var(--color-border)] bg-[var(--color-card)]/95 backdrop-blur-sm">
@@ -256,6 +263,7 @@ export function AppNavbar() {
           </div>
         </div>
       )}
+      {!isStudioViewport && <ScrollProgressBar />}
     </header>
   );
 }

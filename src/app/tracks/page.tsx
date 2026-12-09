@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
+import { motion } from "framer-motion";
 import {
   ArrowRight,
   Briefcase,
@@ -11,6 +12,7 @@ import {
   Star,
   Stethoscope,
 } from "lucide-react";
+import { ScrollReveal, SpotlightCard } from "@/components/motion/MotionPrimitives";
 import { BOOTCAMP_TIERS, CAREER_LABS, MISSIONS } from "@/data/curriculum";
 import { useBarcellStore } from "@/lib/storage/store";
 import { cn } from "@/lib/utils";
@@ -27,15 +29,15 @@ export default function TracksPage() {
             Kurikulum Bootcamp Pribadi · 100% Terbuka
           </p>
           <h1 className="mt-1 text-3xl font-bold tracking-tight text-[var(--color-foreground)]">
-            Roadmap Tier 1 → Tier 5 &amp; Career Labs
+            Roadmap Tier 0 (Nol) → Tier 5 (Pro) &amp; Career Labs
           </h1>
           <p className="mt-1 max-w-2xl text-sm text-[var(--color-muted-foreground)]">
-            Ikuti berurutan layaknya bootcamp terstruktur atau lompat langsung ke modul mana pun yang ingin Anda perdalam. Setiap misi dinilai AST Differential Grader 5 Dimensi.
+            Ikuti berurutan layaknya bootcamp terstruktur dari dasar nol atau lompat langsung ke modul mana pun. Setiap misi dilengkapi Bedah Matematika, Alasan Teknis, dan AST Grader 5 Dimensi.
           </p>
         </div>
 
-        {/* Filter Pills */}
-        <div className="flex flex-wrap gap-1.5">
+        {/* Animated Filter Pills */}
+        <div className="flex flex-wrap gap-1.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-1">
           {(
             [
               { key: "all", label: "Semua Misi" },
@@ -43,21 +45,31 @@ export default function TracksPage() {
               { key: "clinic", label: "Broken Clinic" },
               { key: "capstone", label: "Capstone .xlsx" },
             ] as const
-          ).map((f) => (
-            <button
-              key={f.key}
-              type="button"
-              onClick={() => setModeFilter(f.key)}
-              className={cn(
-                "rounded-lg border px-3 py-1.5 text-xs font-bold transition-colors",
-                modeFilter === f.key
-                  ? "border-[var(--color-primary)] bg-[var(--color-primary)] text-[var(--color-on-primary)]"
-                  : "border-[var(--color-border)] bg-[var(--color-card)] text-[var(--color-foreground)] hover:border-[var(--color-primary)]"
-              )}
-            >
-              {f.label}
-            </button>
-          ))}
+          ).map((f) => {
+            const active = modeFilter === f.key;
+            return (
+              <button
+                key={f.key}
+                type="button"
+                onClick={() => setModeFilter(f.key)}
+                className={cn(
+                  "relative rounded-lg px-3 py-1.5 text-xs font-bold transition-colors",
+                  active
+                    ? "text-[var(--color-on-primary)]"
+                    : "text-[var(--color-muted-foreground)] hover:text-[var(--color-foreground)]"
+                )}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="tracks-mode-pill"
+                    transition={{ type: "spring", stiffness: 360, damping: 28 }}
+                    className="absolute inset-0 rounded-lg bg-[var(--color-primary)]"
+                  />
+                )}
+                <span className="relative z-10">{f.label}</span>
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -80,8 +92,8 @@ export default function TracksPage() {
           ).length;
 
           return (
+            <ScrollReveal key={tier.tier}>
             <section
-              key={tier.tier}
               className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-card)] p-5 sm:p-6"
             >
               <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--color-border)] pb-4">
@@ -129,10 +141,13 @@ export default function TracksPage() {
                         ? `/capstone/${m.slug}`
                         : `/learn/${m.tier}/${m.slug}`;
                   return (
-                    <Link
+                    <SpotlightCard
                       key={m.id}
+                      className="rounded-xl border border-[var(--color-border)] bg-[var(--color-background)] hover:border-[var(--color-primary)]"
+                    >
+                    <Link
                       href={href}
-                      className="group flex flex-col justify-between rounded-xl border border-[var(--color-border)] bg-[var(--color-background)] p-4 transition-colors hover:border-[var(--color-primary)]"
+                      className="group flex h-full flex-col justify-between p-4"
                     >
                       <div>
                         <div className="flex items-center justify-between gap-2">
@@ -160,6 +175,9 @@ export default function TracksPage() {
                         <p className="mt-1 text-xs leading-relaxed text-[var(--color-muted-foreground)]">
                           {m.subtitleId}
                         </p>
+                        <code className="tabular-cell mt-2 block truncate rounded bg-[var(--color-muted)]/70 px-2 py-1 text-[10px] font-semibold text-[var(--color-primary)]">
+                          {m.deepLesson.mathSection.equationDisplay}
+                        </code>
                       </div>
 
                       <div className="mt-4 flex items-center justify-between border-t border-[var(--color-border)]/70 pt-2.5 text-xs">
@@ -192,10 +210,12 @@ export default function TracksPage() {
                         </span>
                       </div>
                     </Link>
+                    </SpotlightCard>
                   );
                 })}
               </div>
             </section>
+            </ScrollReveal>
           );
         })}
       </div>

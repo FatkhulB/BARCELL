@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { motion } from "framer-motion";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import {
   AlertTriangle,
@@ -46,6 +47,9 @@ import {
 import { exportWorkbookToXlsx } from "@/lib/engine/xlsx-pipeline";
 import { useBarcellStore } from "@/lib/storage/store";
 import { cn } from "@/lib/utils";
+import { BariCompanionBanner, BariMascot, type BariMood } from "@/components/mascot/BariMascot";
+import { CelebrationBurst } from "@/components/motion/MotionPrimitives";
+import { DeepConceptPanel } from "./DeepConceptPanel";
 import { FormulaBar } from "./FormulaBar";
 import { FormulaXRayDrawer } from "./FormulaXRayDrawer";
 import { MobileSmartFormulaDeck } from "./MobileSmartFormulaDeck";
@@ -154,6 +158,7 @@ export function SpreadsheetStudio({
 
   // Broken Sheet Clinic root-cause quiz state
   const [clinicAnswerIdx, setClinicAnswerIdx] = useState<number | null>(null);
+  const [leftTab, setLeftTab] = useState<"practice" | "theory">("practice");
 
   const formulaInputRef = useRef<HTMLInputElement>(null);
   const briefPaneRef = useRef<HTMLDivElement>(null);
@@ -744,6 +749,46 @@ export function SpreadsheetStudio({
     });
   }, [evaluated.sheets, mission]);
 
+  const bariState = useMemo<{ mood: BariMood; message: string }>(() => {
+    if (gradeResult) {
+      if (gradeResult.stars === 3) {
+        return {
+          mood: "celebrating",
+          message: "Mastery ★3 sempurna! Rumus Anda tahan autofill, bebas hardcode, dan lulus seluruh hidden test.",
+        };
+      }
+      if (gradeResult.stars >= 1) {
+        return {
+          mood: "cheering",
+          message: `Lulus ★${gradeResult.stars}! Lihat catatan AST Diagnostics di bawah untuk menyempurnakan ke ★3.`,
+        };
+      }
+      return {
+        mood: "encouraging",
+        message: "Belum lolos — tenang, salah di sini gratis! Cek AST Diagnostics atau klik Bedah Materi & Matematika.",
+      };
+    }
+    if (xrayOpen || senseiOpen) {
+      return {
+        mood: "thinking",
+        message: "Mode X-Ray / Sokratik aktif: ikuti evaluasi node langkah demi langkah dari bagian paling dalam.",
+      };
+    }
+    if (isEditing) {
+      return {
+        mood: "thinking",
+        message: "Sedang mengetik rumus... ingat klik sel di grid untuk mode POINT atau tekan F4 untuk kunci $!",
+      };
+    }
+    return {
+      mood: "idle",
+      message:
+        mission.tier === 0
+          ? "Baru mulai dari nol? Baca tab 'Bedah Materi & Matematika' dulu supaya paham logikanya sebelum mengetik!"
+          : "Klik target sel di grid, ketik '=', lalu tekan Periksa untuk uji AST 5 Dimensi.",
+    };
+  }, [gradeResult, isEditing, mission.tier, senseiOpen, xrayOpen]);
+
   // Left panel content (reused on desktop resizable split & mobile collapsible panel)
   const leftBriefContent = (
     <div
@@ -751,6 +796,46 @@ export function SpreadsheetStudio({
       tabIndex={-1}
       className="flex h-full flex-col overflow-y-auto bg-[var(--color-card)] p-4 outline-none"
     >
+      {/* Studio Left Pane Tab Switcher (Misi vs Bedah Materi & Matematika) */}
+      <div
+        role="tablist"
+        aria-label="Panel Materi dan Latihan"
+        className="mb-3 grid grid-cols-2 gap-1 rounded-xl border border-[var(--color-border)] bg-[var(--color-muted)]/60 p-1"
+      >
+        {(
+          [
+            { id: "practice", label: "Misi & Latihan" },
+            { id: "theory", label: "Materi & Matematika" },
+          ] as const
+        ).map((tabItem) => {
+          const active = leftTab === tabItem.id;
+          return (
+            <button
+              key={tabItem.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setLeftTab(tabItem.id)}
+              className={cn(
+                "relative rounded-lg px-2.5 py-1.5 text-xs font-bold transition-colors",
+                active
+                  ? "text-[var(--color-on-primary)]"
+                  : "text-[var(--color-muted-foreground)] hover:text-[var(--color-foreground)]"
+              )}
+            >
+              {active && (
+                <motion.span
+                  layoutId="studio-left-tab"
+                  transition={{ type: "spring", stiffness: 360, damping: 30 }}
+                  className="absolute inset-0 rounded-lg bg-[var(--color-primary)]"
+                />
+              )}
+              <span className="relative z-10">{tabItem.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
       {/* Mission Header */}
       <div className="flex flex-wrap items-center gap-2">
         <span className="tabular-cell rounded-full bg-[var(--color-primary)]/12 px-2.5 py-0.5 text-xs font-bold text-[var(--color-primary)]">
@@ -773,9 +858,46 @@ export function SpreadsheetStudio({
       <h1 className="mt-2 text-lg font-bold tracking-tight text-[var(--color-foreground)]">
         {mission.titleId}
       </h1>
-      <p className="mt-1 text-sm leading-relaxed text-[var(--color-muted-foreground)]">
-        {renderInlineRichText(mission.businessContextMd, sep)}
-      </p>
+
+      {leftTab === "theory" ? (
+        <div className="mt-3">
+          <DeepConceptPanel
+            missionTitle={mission.titleId}
+            lesson={mission.deepLesson}
+            sep={sep}
+            onStartPractice={() => setLeftTab("practice")}
+          />
+        </div>
+      ) : (
+        <>
+          <p className="mt-1 text-sm leading-relaxed text-[var(--color-muted-foreground)]">
+            {renderInlineRichText(mission.businessContextMd, sep)}
+          </p>
+
+          <BariCompanionBanner
+            compact
+            mood={bariState.mood}
+            title="Bari"
+            message={bariState.message}
+            className="mt-3"
+          />
+
+          {/* Quick Formula & Math Teaser Button */}
+          <button
+            type="button"
+            onClick={() => setLeftTab("theory")}
+            className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-[var(--color-primary)]/30 bg-[var(--color-primary)]/8 px-3 py-2 text-left text-xs transition-colors hover:border-[var(--color-primary)]"
+          >
+            <div className="min-w-0">
+              <span className="block text-[10px] font-bold tracking-wider text-[var(--color-primary)] uppercase">
+                Rumus &amp; Alasan Pakai
+              </span>
+              <code className="tabular-cell block truncate font-semibold text-[var(--color-foreground)]">
+                {mission.deepLesson.mathSection.equationDisplay}
+              </code>
+            </div>
+            <span className="shrink-0 font-bold text-[var(--color-primary)]">Bedah →</span>
+          </button>
 
       {/* Interactive Step Checklist */}
       <div className="mt-4 space-y-2">
@@ -1005,6 +1127,8 @@ export function SpreadsheetStudio({
             </div>
           )}
         </div>
+      )}
+        </>
       )}
     </div>
   );
@@ -1407,10 +1531,23 @@ export function SpreadsheetStudio({
           onClick={() => setShowCelebration(false)}
         >
           <div
-            className="bento-enter w-full max-w-md rounded-2xl border border-[var(--color-border)] bg-[var(--color-card)] p-6 shadow-2xl"
+            className="bento-enter relative w-full max-w-md rounded-2xl border border-[var(--color-border)] bg-[var(--color-card)] p-6 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex justify-center gap-2">
+            <CelebrationBurst active={gradeResult.stars === 3} />
+            <div className="flex justify-center">
+              <BariMascot
+                mood={
+                  gradeResult.stars === 3
+                    ? "celebrating"
+                    : gradeResult.stars >= 1
+                      ? "cheering"
+                      : "encouraging"
+                }
+                size="lg"
+              />
+            </div>
+            <div className="mt-2 flex justify-center gap-2">
               {[1, 2, 3].map((s) => (
                 <Star
                   key={s}

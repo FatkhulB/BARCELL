@@ -702,22 +702,42 @@ function evaluateFunctionCall(name: string, args: AstNode[], ctx: EvalContext): 
     return { kind: "matrix", data: padded };
   }
 
-  if (name === "TEXTBEFORE") {
+  if (name === "TEXTBEFORE" || name === "TEXTAFTER") {
     if (evalArgs.length < 2) return { kind: "error", code: "#VALUE!" };
     const text = toText(toScalar(evalArgs[0]));
     const delim = toText(toScalar(evalArgs[1]));
-    const idx = text.indexOf(delim);
-    if (idx === -1) return { kind: "error", code: "#N/A" };
-    return { kind: "scalar", value: text.slice(0, idx) };
-  }
+    if (!delim) return { kind: "error", code: "#VALUE!" };
+    let instanceNum = 1;
+    if (evalArgs.length >= 3) {
+      const rawInst = toScalar(evalArgs[2]);
+      if (rawInst !== null && rawInst !== "") {
+        const parsed = toNumber(rawInst);
+        if (parsed === null || Math.trunc(parsed) === 0) {
+          return { kind: "error", code: "#VALUE!" };
+        }
+        instanceNum = Math.trunc(parsed);
+      }
+    }
 
-  if (name === "TEXTAFTER") {
-    if (evalArgs.length < 2) return { kind: "error", code: "#VALUE!" };
-    const text = toText(toScalar(evalArgs[0]));
-    const delim = toText(toScalar(evalArgs[1]));
-    const idx = text.indexOf(delim);
-    if (idx === -1) return { kind: "error", code: "#N/A" };
-    return { kind: "scalar", value: text.slice(idx + delim.length) };
+    const matches: number[] = [];
+    let pos = 0;
+    while (pos <= text.length) {
+      const found = text.indexOf(delim, pos);
+      if (found === -1) break;
+      matches.push(found);
+      pos = found + delim.length;
+    }
+
+    const matchIdx =
+      instanceNum > 0
+        ? matches[instanceNum - 1]
+        : matches[matches.length + instanceNum];
+    if (matchIdx === undefined) return { kind: "error", code: "#N/A" };
+
+    return {
+      kind: "scalar",
+      value: name === "TEXTBEFORE" ? text.slice(0, matchIdx) : text.slice(matchIdx + delim.length),
+    };
   }
 
   if (name === "VSTACK") {

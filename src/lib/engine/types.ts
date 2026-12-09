@@ -143,10 +143,47 @@ export interface MissionGradingRules {
   };
 }
 
+export interface DeepLessonVariable {
+  symbol: string;
+  meaningId: string;
+  excelRef: string;
+}
+
+export interface DeepLessonSpec {
+  conceptOverviewId: string;
+  mathSection: {
+    titleId: string;
+    equationDisplay: string;
+    variables: DeepLessonVariable[];
+    workedExampleId: string;
+  };
+  excelMapping: {
+    formulaPatternCanonical: string;
+    argumentBreakdown: Array<{
+      arg: string;
+      roleId: string;
+      example: string;
+    }>;
+    stepByStepExecutionId: string[];
+  };
+  whyUseThis: {
+    reasonId: string;
+    comparison: {
+      badWayLabel: string;
+      badWayExample: string;
+      goodWayLabel: string;
+      goodWayExample: string;
+      verdictId: string;
+    };
+    realWorldUseCasesId: string[];
+    commonPitfallId: string;
+  };
+}
+
 export interface MissionDefinition {
   id: string;
   slug: string;
-  tier: 1 | 2 | 3 | 4 | 5;
+  tier: 0 | 1 | 2 | 3 | 4 | 5;
   moduleCode: string;
   trackSlug: string;
   mode: "guided" | "clinic" | "capstone";
@@ -154,6 +191,7 @@ export interface MissionDefinition {
   titleId: string;
   subtitleId: string;
   businessContextMd: string;
+  deepLesson: DeepLessonSpec;
   skillWeights: Partial<Record<SkillAxis, number>>;
   estimatedMinutes: number;
   tags: string[];

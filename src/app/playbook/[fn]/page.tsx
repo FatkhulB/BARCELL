@@ -1,8 +1,9 @@
 import React from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { AlertTriangle, ArrowLeft, ArrowRight, BookOpen } from "lucide-react";
+import { AlertTriangle, ArrowLeft, ArrowRight, BookOpen, Calculator, Lightbulb } from "lucide-react";
 import { PLAYBOOK_FUNCTIONS, getPlaybookFunction } from "@/data/playbook";
+import { getPlaybookDeepTheory } from "@/data/playbook-theory";
 import { getMissionBySlug } from "@/data/curriculum";
 import { PlaybookLiveSandbox } from "@/components/playbook/PlaybookLiveSandbox";
 
@@ -18,6 +19,7 @@ export default async function PlaybookDetailPage({
   const { fn: slug } = await params;
   const fn = getPlaybookFunction(slug);
   if (!fn) notFound();
+  const deepTheory = getPlaybookDeepTheory(fn);
 
   const relatedMission = fn.relatedMissionSlug
     ? getMissionBySlug(fn.relatedMissionSlug)
@@ -58,6 +60,36 @@ export default async function PlaybookDetailPage({
       <p className="mt-3 text-base leading-relaxed text-[var(--color-foreground)]">
         {fn.summaryId}
       </p>
+
+      {/* Mathematical Equation & Rationale Card */}
+      <div className="mt-5 grid gap-4 sm:grid-cols-2">
+        <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-4">
+          <div className="flex items-center gap-1.5 text-xs font-bold tracking-wider text-[var(--color-primary)] uppercase">
+            <Calculator className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Persamaan &amp; Logika Matematis</span>
+          </div>
+          <code className="tabular-cell mt-2 block rounded-lg bg-[var(--color-background)] px-3 py-2 text-xs font-bold text-[var(--color-foreground)] sm:text-sm">
+            {deepTheory.mathEquation}
+          </code>
+          <p className="mt-2 text-xs leading-relaxed text-[var(--color-muted-foreground)]">
+            {deepTheory.mathExplanationId}
+          </p>
+        </div>
+
+        <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-4">
+          <div className="flex items-center gap-1.5 text-xs font-bold tracking-wider text-[var(--color-accent)] uppercase">
+            <Lightbulb className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Kenapa Pakai Ini?</span>
+          </div>
+          <p className="mt-2 text-xs leading-relaxed text-[var(--color-foreground)]">
+            {deepTheory.whyUseThisId}
+          </p>
+          <p className="mt-2 rounded-lg bg-[var(--color-muted)]/60 p-2 text-[11px] leading-relaxed text-[var(--color-muted-foreground)]">
+            <strong className="text-[var(--color-foreground)]">Perbandingan: </strong>
+            {deepTheory.alternativeVsId}
+          </p>
+        </div>
+      </div>
 
       {/* Common Trap Callout */}
       <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-[var(--color-warning)]/40 bg-[var(--color-warning)]/10 p-4 text-sm text-[var(--color-foreground)]">

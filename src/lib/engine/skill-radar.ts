@@ -9,7 +9,8 @@ export const SKILL_AXES: Array<{ key: SkillAxis; labelId: string; shortLabel: st
   { key: "automation", labelId: "ETL & Automation", shortLabel: "Automation" },
 ];
 
-const TIER_WEIGHTS: Record<1 | 2 | 3 | 4 | 5, number> = {
+const TIER_WEIGHTS: Record<0 | 1 | 2 | 3 | 4 | 5, number> = {
+  0: 0.45,
   1: 0.6,
   2: 0.8,
   3: 1.0,

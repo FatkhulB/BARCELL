@@ -4,6 +4,8 @@ import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, CheckCircle2, Clock, RotateCcw, XCircle, Zap } from "lucide-react";
 import { DAILY_DRILL_CARDS, type DailyDrillCard } from "@/data/bootcamp-labs";
+import { BariCompanionBanner, type BariMood } from "@/components/mascot/BariMascot";
+import { CelebrationBurst } from "@/components/motion/MotionPrimitives";
 import { isItemDue, type FsrsItem } from "@/lib/engine/fsrs-lite";
 import { playTactileSound } from "@/lib/audio";
 import { useBarcellStore } from "@/lib/storage/store";
@@ -97,6 +99,35 @@ export default function DrillPage() {
             Kartu {cardIdx + 1} / {sessionDeck.length} · Tier {card.tier}
           </span>
         )}
+      </div>
+
+      {/* Reactive Bari Memory Coach */}
+      <div className="relative mt-4">
+        <CelebrationBurst active={done && correctCount >= sessionDeck.length - 1} />
+        <BariCompanionBanner
+          compact
+          mood={
+            (done
+              ? correctCount >= sessionDeck.length - 1
+                ? "celebrating"
+                : "cheering"
+              : selected !== null
+                ? selected === card?.correctIndex
+                  ? "cheering"
+                  : "encouraging"
+                : "thinking") as BariMood
+          }
+          title="Bari · Memory Drill"
+          message={
+            done
+              ? `Mantap! ${correctCount}/${sessionDeck.length} benar. FSRS-lite menjadwalkan ulang tiap konsep secara optimal.`
+              : selected !== null
+                ? selected === card?.correctIndex
+                  ? "Tepat sekali! Jawaban cepat mendorong interval pengulangan jadi lebih panjang."
+                  : "Tidak apa-apa! Salah di Daily Drill langsung mereset interval ke 1 hari agar cepat melekat."
+                : "Jawab dalam < 20 detik supaya stabilitas memori (FSRS) melonjak × 2.5!"
+          }
+        />
       </div>
 
       {!done && card ? (

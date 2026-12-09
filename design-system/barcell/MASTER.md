@@ -72,11 +72,14 @@ Never convey formula argument ranges by color alone. Every highlighted cell/rang
 4. **Mobile Smart Formula Deck (`<768px`):** Sticky bottom tactile keypad (`>= 44×44px` buttons, `8px` gap) respecting `env(safe-area-inset-bottom)` with contextual function chips (`=`, `SUM(`, `XLOOKUP(`), one-tap `$` F4 reference cycler, active regional separator key (`,` or `;`), and tap-to-reference cell insertion.
 5. **Tactile Bootcamp Feedback:** Optional subtle Web Audio synthesizer cues (cell commit tick, step pass chime, 3-star arpeggio, Dojo combo streak tone) — muted by default, 1-click toggle.
 
+6. **Reactive Mascot Companion (`BariMascot`) & Kinetic Scroll Choreography:** Handcrafted animated vector companion **Bari** (7 moods: `idle`, `waving`, `thinking`, `cheering`, `celebrating`, `encouraging`, `streak_fire`; zero emojis) paired with `framer-motion` scroll-progress rail, background-only `ParallaxBackdrop`, scroll-drawn `ScrollJourneyTimeline` (Tier 0–5), cursor-tracking `SpotlightCard`, animated `layoutId` pills, `AnimatedCounter`, and `★3` `CelebrationBurst`.
+
 ---
 
 ## 4. Motion Choreography & Performance Budgets
 
-- **Hub / Bento Cards:** Staggered entrance (`300–400ms`, `cubic-bezier(0.22, 1, 0.36, 1)`) on initial load only; never apply overshoot (`back.out`) or `hover:scale` inside dense spreadsheet cells or tables.
+- **Scroll & Hub Motion (`framer-motion`):** Wrap app in `<MotionConfig reducedMotion={preferences.reducedMotion ? "always" : "user"}>`. Use subtle scroll reveals (`18px` y-rise, `420ms`), background-only parallax, and cursor spotlight without layout-shifting `hover:scale`.
+- **Hub / Bento Cards:** Staggered entrance (`300–400ms`, `cubic-bezier(0.22, 1, 0.36, 1)`); never apply overshoot (`back.out`) or Framer Motion wrappers inside virtualized spreadsheet grid cells.
 - **SVG Data-Flow Connectors:** Subtle `stroke-dashoffset` flow (`1.2s` linear) switching to crisp static arrows under `prefers-reduced-motion: reduce`.
 - **Spreadsheet Grid Budget:** Instant `0–80ms` cell selection response, zero layout shift on hover, smooth independent scrolling.
 - **Reduced Motion Compliance:** Honor `@media (prefers-reduced-motion: reduce)` and user manual toggle in Settings.

@@ -1,10 +1,10 @@
 ---
 name: barcell-bootcamp-pedagogy
 description: >-
-  Use when authoring Barcell bootcamp missions across Tiers 1-5, tuning the 5-dimension Layer-1
-  AST Differential Grader, updating the 3-Star mastery rubric, computing the 6-Axis Skill Radar
-  or FSRS-lite Daily Drill intervals, enforcing Barcell Sensei anti-spoiler checks, or building
-  seeded Personal Readiness Mock Exams.
+  Use when authoring Barcell bootcamp missions across Tiers 0-5 (including DeepLessonSpec math + Excel
+  syntax + rationale), tuning the 5-dimension Layer-1 AST Differential Grader, updating the 3-Star
+  mastery rubric, computing the 6-Axis Skill Radar or FSRS-lite Daily Drill intervals, enforcing
+  Barcell Sensei anti-spoiler checks, or building seeded Personal Readiness Mock Exams.
 ---
 
 # Barcell Bootcamp Pedagogy, Grading & Retention
@@ -30,7 +30,8 @@ Authoritative spec: [`PRD.md §3`–`§4`, `§6`–`§7`](../../../PRD.md). Comp
 1. **Zero Hearts / Zero Frustration:** Unlimited retries; errors always guide the learner into Formula X-Ray or AST diagnostics.
 2. **Every Lookup/Aggregation Mission Needs Hidden Seeds:** Include at least one hidden seed mutating inputs, testing empty/whitespace/not-found edge cases, or appending a new row.
 3. **Barcell Sensei Anti-Spoiler Gate:** Extract any `=...` formula candidates from LLM output and run D1; if any candidate passes D1, discard it and return the curator's Socratic hint for that stage.
-4. **Browser-Safe Shortcut Dojo:** Exclude browser-reserved combos (`Ctrl+W`, `Ctrl+T`, `Ctrl+N`) from live grading and keep Windows/macOS keymap parity.
+4. **Every Mission & Playbook Function Carries `DeepLessonSpec`:** Every mission (`Tier 0`–`5`) MUST provide `deepLesson` (`conceptOverviewId`, `mathSection` equation + variable mapping + worked example, `excelMapping` + execution steps, `whyUseThis` Bad-vs-Pro comparison + use cases + pitfall).
+5. **Browser-Safe Shortcut Dojo:** Exclude browser-reserved combos (`Ctrl+W`, `Ctrl+T`, `Ctrl+N`) from live grading and keep Windows/macOS keymap parity.
 
 ## Common Mistakes
 

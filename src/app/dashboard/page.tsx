@@ -23,9 +23,12 @@ import {
 } from "lucide-react";
 import { ActivityHeatmap } from "@/components/charts/ActivityHeatmap";
 import { SkillRadarChart } from "@/components/charts/SkillRadarChart";
+import { BariCompanionBanner } from "@/components/mascot/BariMascot";
+import { AnimatedCounter, ScrollReveal, SpotlightCard } from "@/components/motion/MotionPrimitives";
 import { DAILY_DRILL_CARDS } from "@/data/bootcamp-labs";
 import { BOOTCAMP_TIERS, MISSIONS } from "@/data/curriculum";
 import { isItemDue } from "@/lib/engine/fsrs-lite";
+import { SKILL_AXES } from "@/lib/engine/skill-radar";
 import { useBarcellStore } from "@/lib/storage/store";
 
 export default function DashboardPage() {
@@ -67,6 +70,33 @@ export default function DashboardPage() {
   const completedMissionsCount = Object.values(progress).filter((p) => p.bestStars >= 1).length;
   const bestDojoScore = Object.values(dojoRecords).reduce((m, r) => Math.max(m, r.bestScore), 0);
   const bestDojoCombo = Object.values(dojoRecords).reduce((m, r) => Math.max(m, r.bestCombo), 0);
+
+  const weakestAxis = useMemo(() => {
+    let minKey = SKILL_AXES[0];
+    let minVal = Infinity;
+    for (const ax of SKILL_AXES) {
+      const val = skillRadar[ax.key] ?? 0;
+      if (val < minVal) {
+        minVal = val;
+        minKey = ax;
+      }
+    }
+    return { ...minKey, val: minVal };
+  }, [skillRadar]);
+
+  const hubBariMood =
+    streaks.currentStreak >= 3
+      ? "streak_fire"
+      : totalStars > 0
+        ? "cheering"
+        : "waving";
+
+  const hubBariMsg =
+    streaks.currentStreak >= 3
+      ? `Streak ${streaks.currentStreak} hari menyala! Lanjutkan "${nextMission.titleId}" atau pertajam sumbu ${weakestAxis.labelId} (${weakestAxis.val}/100).`
+      : completedMissionsCount === 0
+        ? "Selamat datang di Barcell Hub! Mulai dari Tier 0 (Excel Dari Nol) atau ambil Tes Placement 3 menit."
+        : `Sumbu Skill Radar terlemah Anda saat ini: ${weakestAxis.labelId} (${weakestAxis.val}/100). Yuk kejar lewat misi "${nextMission.titleId}"!`;
 
   const nextMissionHref =
     nextMission.mode === "clinic"
@@ -126,10 +156,17 @@ export default function DashboardPage() {
         </div>
       )}
 
+      <BariCompanionBanner
+        mood={hubBariMood}
+        title="Bari · Bootcamp Mentor"
+        message={hubBariMsg}
+        className="mt-4"
+      />
+
       {/* Top KPI Bento Strip */}
       <section className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {/* Streak Card */}
-        <div className="bento-enter rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-4">
+        <SpotlightCard className="rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-4">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-[var(--color-muted-foreground)]">
               Daily Streak
@@ -138,7 +175,7 @@ export default function DashboardPage() {
           </div>
           <div className="tabular-cell mt-2 flex items-baseline gap-2">
             <span className="text-2xl font-bold text-[var(--color-foreground)]">
-              {streaks.currentStreak} hari
+              <AnimatedCounter value={streaks.currentStreak} suffix=" hari" />
             </span>
             <span className="text-xs text-[var(--color-muted-foreground)]">
               Rekor: {streaks.longestStreak}h
@@ -147,10 +184,10 @@ export default function DashboardPage() {
           <p className="mt-1 text-[11px] text-[var(--color-muted-foreground)]">
             Minimal 15 XP/hari untuk menjaga ritme bootcamp.
           </p>
-        </div>
+        </SpotlightCard>
 
         {/* Mastery Stars Card */}
-        <div className="bento-enter rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-4">
+        <SpotlightCard className="rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-4">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-[var(--color-muted-foreground)]">
               Mastery Stars
@@ -159,7 +196,7 @@ export default function DashboardPage() {
           </div>
           <div className="tabular-cell mt-2 flex items-baseline gap-2">
             <span className="text-2xl font-bold text-[var(--color-foreground)]">
-              {totalStars} / {maxStars} ★
+              <AnimatedCounter value={totalStars} /> / {maxStars} ★
             </span>
             <span className="text-xs text-[var(--color-muted-foreground)]">
               ({completedMissionsCount}/{MISSIONS.length} misi)
@@ -171,10 +208,10 @@ export default function DashboardPage() {
               style={{ width: `${Math.round((totalStars / Math.max(1, maxStars)) * 100)}%` }}
             />
           </div>
-        </div>
+        </SpotlightCard>
 
         {/* Bootcamp Level & XP */}
-        <div className="bento-enter rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-4">
+        <SpotlightCard className="rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-4">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-[var(--color-muted-foreground)]">
               Level Bootcamp
@@ -183,7 +220,7 @@ export default function DashboardPage() {
           </div>
           <div className="tabular-cell mt-2 flex items-baseline justify-between">
             <span className="text-2xl font-bold text-[var(--color-foreground)]">
-              Lv. {levelInfo.level}
+              Lv. <AnimatedCounter value={levelInfo.level} />
             </span>
             <span className="text-xs font-bold text-[var(--color-primary)]">
               {levelInfo.title}
@@ -197,13 +234,13 @@ export default function DashboardPage() {
               />
             </div>
             <span className="tabular-cell text-[11px] font-semibold text-[var(--color-muted-foreground)]">
-              {xpTotal} XP
+              <AnimatedCounter value={xpTotal} suffix=" XP" />
             </span>
           </div>
-        </div>
+        </SpotlightCard>
 
         {/* Personal Best Speedrun */}
-        <div className="bento-enter rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-4">
+        <SpotlightCard className="rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-4">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-[var(--color-muted-foreground)]">
               Rekor Shortcut Dojo
@@ -212,7 +249,7 @@ export default function DashboardPage() {
           </div>
           <div className="tabular-cell mt-2 flex items-baseline gap-2">
             <span className="text-2xl font-bold text-[var(--color-foreground)]">
-              {bestDojoScore} pts
+              <AnimatedCounter value={bestDojoScore} suffix=" pts" />
             </span>
             <span className="text-xs text-[var(--color-muted-foreground)]">
               Max Combo ×{bestDojoCombo}
@@ -225,11 +262,12 @@ export default function DashboardPage() {
             <span>Pecahkan rekor di Dojo</span>
             <ArrowRight className="h-3 w-3" />
           </Link>
-        </div>
+        </SpotlightCard>
       </section>
 
       {/* Primary Asymmetric 12-Col Bento Row */}
-      <section className="mt-6 grid gap-6 lg:grid-cols-12">
+      <ScrollReveal className="mt-6">
+      <section className="grid gap-6 lg:grid-cols-12">
         {/* Left 7 cols: Continue Active Mission + 12-Week Practice Heatmap */}
         <div className="flex flex-col gap-6 lg:col-span-7">
           {/* Continue Active Mission Card */}
@@ -281,7 +319,7 @@ export default function DashboardPage() {
           <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-5">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-bold text-[var(--color-foreground)]">
-                Progres Kurikulum Bootcamp (Tier 1 → 5)
+                Progres Kurikulum Bootcamp (Tier 0 → 5)
               </h2>
               <Link
                 href="/tracks"
@@ -387,6 +425,7 @@ export default function DashboardPage() {
           </div>
         </div>
       </section>
+      </ScrollReveal>
     </div>
   );
 }

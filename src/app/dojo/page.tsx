@@ -12,6 +12,8 @@ import {
   Zap,
 } from "lucide-react";
 import { DOJO_ARENAS, type DojoPrompt } from "@/data/bootcamp-labs";
+import { BariCompanionBanner, type BariMood } from "@/components/mascot/BariMascot";
+import { CelebrationBurst } from "@/components/motion/MotionPrimitives";
 import { playTactileSound } from "@/lib/audio";
 import { useBarcellStore } from "@/lib/storage/store";
 import { cn } from "@/lib/utils";
@@ -256,6 +258,38 @@ export default function DojoPage() {
       {/* Desktop Recommended Banner on Small Screens */}
       <div className="mt-4 rounded-lg border border-[var(--color-warning)]/40 bg-[var(--color-warning)]/10 px-3.5 py-2 text-xs text-[var(--color-foreground)] md:hidden">
         <strong>Best Completed on Desktop Keyboard:</strong> Anda tetap dapat berlatih dengan tombol simulasi di bawah.
+      </div>
+
+      {/* Reactive Bari Dojo Coach */}
+      <div className="relative mt-4">
+        <CelebrationBurst active={finished && hits > 0 && misses === 0} />
+        <BariCompanionBanner
+          compact
+          mood={
+            (finished
+              ? misses === 0
+                ? "celebrating"
+                : "cheering"
+              : combo >= 3
+                ? "streak_fire"
+                : feedback?.kind === "miss"
+                  ? "encouraging"
+                  : feedback?.kind === "hit"
+                    ? "cheering"
+                    : running
+                      ? "thinking"
+                      : "waving") as BariMood
+          }
+          title="Bari · Sensei Dojo"
+          message={
+            finished
+              ? `Sesi selesai! Skor ${score} pts · Max Combo ×${maxCombo}. Coba pecahkan rekor lagi!`
+              : combo >= 3
+                ? `COMBO ×${combo} MEMBARA! Pertahankan refleks tanpa mouse!`
+                : feedback?.text ??
+                  "Tekan Mulai Speedrun, lalu gunakan tombol fisik keyboard Anda — mouse dinonaktifkan dari grid!"
+          }
+        />
       </div>
 
       {/* Arena Selector Cards */}
