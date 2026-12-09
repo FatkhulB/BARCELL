@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getMissionBySlug } from "@/data/curriculum";
 import { validateAntiSpoilerHint } from "@/lib/engine/grader";
-import { canonicalToLocalized } from "@/lib/engine/regional-lexer";
+import { localizeEmbeddedFormulas } from "@/lib/engine/regional-lexer";
 
 const coachRequestSchema = z.object({
   missionSlug: z.string(),
@@ -21,9 +21,7 @@ function buildDeterministicAstSocraticHint(args: {
   argSeparator: "," | ";";
 }): string {
   const { baseHint, stage, diagnosticCodes, argSeparator } = args;
-  const localized = baseHint.includes("=")
-    ? canonicalToLocalized(baseHint, argSeparator)
-    : baseHint;
+  const localized = localizeEmbeddedFormulas(baseHint, argSeparator);
 
   if (stage === 1 && diagnosticCodes.includes("UNANCHORED_AUTOFILL")) {
     return "Coba perhatikan sel mana yang ikut bergeser saat rumus disalin ke baris berikutnya. Referensi sel tetap mana yang seharusnya tidak berubah? (Petunjuk: tekan F4).";

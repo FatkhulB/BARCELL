@@ -77,7 +77,8 @@ export async function POST(req: Request) {
     }
 
     // 2. Fetch existing personal cloud state
-    const [progRes, wbRes, drillRes, dojoRes, actRes] = await Promise.all([
+    const [userRes, progRes, wbRes, drillRes, dojoRes, actRes] = await Promise.all([
+      supabase.from("users").select("*").eq("id", user.id).maybeSingle(),
       supabase.from("user_mission_progress").select("*").eq("user_id", user.id),
       supabase
         .from("saved_workbooks")
@@ -89,6 +90,28 @@ export async function POST(req: Request) {
       supabase.from("daily_activity_log").select("*").eq("user_id", user.id),
     ]);
 
+    const readErr =
+      userRes.error ||
+      progRes.error ||
+      wbRes.error ||
+      drillRes.error ||
+      dojoRes.error ||
+      actRes.error;
+    if (readErr) {
+      return NextResponse.json(
+        { error: `Gagal membaca data cloud: ${readErr.message}` },
+        { status: 500 }
+      );
+    }
+
+    const activeWorkbookIdByMission = new Map<string, string>();
+    for (const w of wbRes.data ?? []) {
+      if (w.mission_id && w.id) {
+        activeWorkbookIdByMission.set(w.mission_id, w.id);
+      }
+    }
+
+    const cloudUser = userRes.data;
     const cloudBundle: SyncStateBundle = {
       progress: Object.fromEntries(
         (progRes.data ?? []).map((r) => [
@@ -150,7 +173,19 @@ export async function POST(req: Request) {
           },
         ])
       ),
-      preferences: bundle.preferences,
+      preferences: cloudUser
+        ? {
+            argSeparator: cloudUser.arg_separator === "," ? "," : ";",
+            osKeymap: cloudUser.os_keymap === "win" ? "win" : "mac",
+            theme:
+              cloudUser.theme === "dark" || cloudUser.theme === "system"
+                ? cloudUser.theme
+                : "light",
+            audioEnabled: Boolean(cloudUser.audio_enabled),
+            reducedMotion: Boolean(cloudUser.reduced_motion),
+            displayName: cloudUser.display_name || bundle.preferences.displayName,
+          }
+        : bundle.preferences,
       processedSyncIds: [],
     };
 
@@ -160,21 +195,33 @@ export async function POST(req: Request) {
       clientSyncId
     );
 
-    // 3. Upsert personal user profile & merged tables
-    await supabase.from("users").upsert({
-      id: user.id,
-      email: user.email ?? "",
-      display_name: mergeResult.merged.preferences.displayName,
-      arg_separator: mergeResult.merged.preferences.argSeparator,
-      os_keymap: mergeResult.merged.preferences.osKeymap,
-      theme: mergeResult.merged.preferences.theme,
-      audio_enabled: mergeResult.merged.preferences.audioEnabled,
-      reduced_motion: mergeResult.merged.preferences.reducedMotion,
-      xp_total: mergeResult.summary.xpTotal,
-      streak_current: mergeResult.summary.streakCurrent,
-      longest_streak: mergeResult.summary.longestStreak,
-      updated_at: new Date().toISOString(),
-    });
+    const assertWriteOk = (label: string, res: { error?: { message: string } | null }) => {
+      if (res.error) {
+        throw new Error(`Gagal menyimpan ${label}: ${res.error.message}`);
+      }
+    };
+
+    // 3. Upsert personal user profile & ALL merged tables
+    assertWriteOk(
+      "users",
+      await supabase.from("users").upsert(
+        {
+          id: user.id,
+          email: user.email ?? "",
+          display_name: mergeResult.merged.preferences.displayName,
+          arg_separator: mergeResult.merged.preferences.argSeparator,
+          os_keymap: mergeResult.merged.preferences.osKeymap,
+          theme: mergeResult.merged.preferences.theme,
+          audio_enabled: mergeResult.merged.preferences.audioEnabled,
+          reduced_motion: mergeResult.merged.preferences.reducedMotion,
+          xp_total: mergeResult.summary.xpTotal,
+          streak_current: mergeResult.summary.streakCurrent,
+          longest_streak: mergeResult.summary.longestStreak,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "id" }
+      )
+    );
 
     const progRows = Object.values(mergeResult.merged.progress).map((p) => ({
       user_id: user.id,
@@ -186,7 +233,48 @@ export async function POST(req: Request) {
       last_attempt_at: p.lastAttemptAt,
     }));
     if (progRows.length > 0) {
-      await supabase.from("user_mission_progress").upsert(progRows);
+      assertWriteOk(
+        "user_mission_progress",
+        await supabase
+          .from("user_mission_progress")
+          .upsert(progRows, { onConflict: "user_id,mission_id" })
+      );
+    }
+
+    const drillRows = Object.values(mergeResult.merged.drillItems).map((d) => ({
+      user_id: user.id,
+      concept_key: d.conceptKey,
+      stability: d.stability,
+      interval_days: d.intervalDays,
+      next_review_at: d.nextReviewAt,
+      last_quality: d.lastQuality,
+      review_count: d.reviewCount,
+    }));
+    if (drillRows.length > 0) {
+      assertWriteOk(
+        "spaced_repetition_items",
+        await supabase
+          .from("spaced_repetition_items")
+          .upsert(drillRows, { onConflict: "user_id,concept_key" })
+      );
+    }
+
+    const dojoRows = Object.values(mergeResult.merged.dojoRecords).map((r) => ({
+      user_id: user.id,
+      arena_slug: r.arenaSlug,
+      best_score: r.bestScore,
+      best_combo: r.bestCombo,
+      best_time_ms: r.bestTimeMs,
+      accuracy_pct: r.accuracyPct,
+      updated_at: r.updatedAt,
+    }));
+    if (dojoRows.length > 0) {
+      assertWriteOk(
+        "dojo_records",
+        await supabase
+          .from("dojo_records")
+          .upsert(dojoRows, { onConflict: "user_id,arena_slug" })
+      );
     }
 
     const actRows = Object.values(mergeResult.merged.activityLog).map((a) => ({
@@ -196,27 +284,69 @@ export async function POST(req: Request) {
       sessions_count: a.sessionsCount,
     }));
     if (actRows.length > 0) {
-      await supabase.from("daily_activity_log").upsert(actRows);
-    }
-
-    if (mergeResult.conflictArchives.length > 0) {
-      await supabase.from("saved_workbooks").insert(
-        mergeResult.conflictArchives.map((c) => ({
-          user_id: user.id,
-          mission_id: c.missionId,
-          snapshot_json: c.snapshot,
-          snapshot_hash: c.snapshotHash,
-          is_conflict_archive: true,
-          updated_at: c.updatedAt,
-        }))
+      assertWriteOk(
+        "daily_activity_log",
+        await supabase
+          .from("daily_activity_log")
+          .upsert(actRows, { onConflict: "user_id,date_key" })
       );
     }
 
-    await supabase.from("sync_logs").insert({
-      client_sync_id: clientSyncId,
-      user_id: user.id,
-      summary_json: mergeResult.summary,
-    });
+    // Upsert active saved_workbooks (update existing active row by id, or insert new)
+    for (const wb of Object.values(mergeResult.merged.workbooks)) {
+      const existingId = activeWorkbookIdByMission.get(wb.missionId);
+      if (existingId) {
+        assertWriteOk(
+          `saved_workbooks(${wb.missionId})`,
+          await supabase
+            .from("saved_workbooks")
+            .update({
+              snapshot_json: wb.snapshot,
+              snapshot_hash: wb.snapshotHash,
+              updated_at: wb.updatedAt,
+            })
+            .eq("id", existingId)
+            .eq("user_id", user.id)
+        );
+      } else {
+        assertWriteOk(
+          `saved_workbooks(${wb.missionId})`,
+          await supabase.from("saved_workbooks").insert({
+            user_id: user.id,
+            mission_id: wb.missionId,
+            snapshot_json: wb.snapshot,
+            snapshot_hash: wb.snapshotHash,
+            is_conflict_archive: false,
+            updated_at: wb.updatedAt,
+          })
+        );
+      }
+    }
+
+    if (mergeResult.conflictArchives.length > 0) {
+      assertWriteOk(
+        "saved_workbooks_conflict_archives",
+        await supabase.from("saved_workbooks").insert(
+          mergeResult.conflictArchives.map((c) => ({
+            user_id: user.id,
+            mission_id: c.missionId,
+            snapshot_json: c.snapshot,
+            snapshot_hash: c.snapshotHash,
+            is_conflict_archive: true,
+            updated_at: c.updatedAt,
+          }))
+        )
+      );
+    }
+
+    assertWriteOk(
+      "sync_logs",
+      await supabase.from("sync_logs").insert({
+        client_sync_id: clientSyncId,
+        user_id: user.id,
+        summary_json: mergeResult.summary,
+      })
+    );
 
     return NextResponse.json({
       ok: true,

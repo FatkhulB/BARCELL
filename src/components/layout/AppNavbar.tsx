@@ -174,7 +174,11 @@ export function AppNavbar() {
           {/* Dual Theme Toggle */}
           <button
             type="button"
-            onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
+            onClick={() => {
+              const nextTheme = resolvedTheme === "dark" ? "light" : "dark";
+              setTheme(nextTheme);
+              updatePreferences({ theme: nextTheme });
+            }}
             aria-label="Ubah tema terang atau gelap"
             title="Toggle Light / Dark Studio"
             className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] text-[var(--color-muted-foreground)] hover:text-[var(--color-foreground)]"

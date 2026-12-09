@@ -11,6 +11,7 @@ import {
   FlaskConical,
   TableProperties,
 } from "lucide-react";
+import { getMissionsByMode } from "@/data/curriculum";
 import { useBarcellStore } from "@/lib/storage/store";
 
 const LABS = [
@@ -53,7 +54,10 @@ const LABS = [
 ];
 
 export default function LabsIndexPage() {
-  const { completedLabs } = useBarcellStore();
+  const { completedLabs, progress } = useBarcellStore();
+  const capstoneDone = getMissionsByMode("capstone").some(
+    (m) => (progress[m.id]?.bestStars ?? 0) >= 1
+  );
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
@@ -71,7 +75,10 @@ export default function LabsIndexPage() {
       <div className="mt-8 grid gap-4 sm:grid-cols-2">
         {LABS.map((lab) => {
           const Icon = lab.icon;
-          const isDone = completedLabs.some((id) => id.startsWith(lab.id));
+          const isDone =
+            lab.id === "capstone"
+              ? capstoneDone || completedLabs.some((id) => id.startsWith(lab.id))
+              : completedLabs.some((id) => id.startsWith(lab.id));
           return (
             <Link
               key={lab.href}

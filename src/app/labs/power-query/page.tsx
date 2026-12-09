@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import {
   CheckCircle2,
   Code2,
@@ -31,6 +31,8 @@ export default function PowerQueryLabPage() {
   const [useMonth2, setUseMonth2] = useState(false);
   const [showMCode, setShowMCode] = useState(false);
   const [verifyMsg, setVerifyMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const stepSeqRef = useRef(1);
+  const nextStepId = () => `pq-step-${stepSeqRef.current++}`;
 
   const source = useMonth2 ? lab.sourceMonth2Refresh : lab.sourceMonth1;
   const activeStepLimit =
@@ -50,26 +52,22 @@ export default function PowerQueryLabPage() {
   );
 
   const addStep = (step: PowerQueryStep) => {
-    setSteps((prev) => {
-      const next = [...prev, step];
-      setPreviewStepIdx(next.length - 1);
-      return next;
-    });
+    const next = [...steps, step];
+    setSteps(next);
+    setPreviewStepIdx(next.length - 1);
     setVerifyMsg(null);
     playTactileSound("tick", preferences.audioEnabled);
   };
 
   const removeStep = (id: string) => {
-    setSteps((prev) => {
-      const next = prev.filter((s) => s.id !== id);
-      setPreviewStepIdx(next.length > 0 ? next.length - 1 : null);
-      return next;
-    });
+    const next = steps.filter((s) => s.id !== id);
+    setSteps(next);
+    setPreviewStepIdx(next.length > 0 ? next.length - 1 : null);
     setVerifyMsg(null);
   };
 
   const verifyPipeline = () => {
-    // Test BOTH Month 1 AND Month 2 Refresh!
+    // Test BOTH Month 1 AND Month 2 Refresh completely!
     const m1 = runPowerQueryPipeline(lab.sourceMonth1, steps);
     const m2 = runPowerQueryPipeline(lab.sourceMonth2Refresh, steps);
 
@@ -77,19 +75,27 @@ export default function PowerQueryLabPage() {
       JSON.stringify(m1.columns) === JSON.stringify(lab.expectedColumns) &&
       JSON.stringify(m2.columns) === JSON.stringify(lab.expectedColumns);
 
-    const noDirtyStrings = m1.rows.every((r) =>
-      Object.values(r).every((v) => typeof v !== "string" || v === v.trim())
-    );
-    const noNullPrimary = m1.rows.every((r) => {
-      const firstVal = r[m1.columns[0]];
-      return firstVal !== null && firstVal !== "";
-    });
+    const isClean = (tbl: typeof m1) =>
+      tbl.rows.every((r) =>
+        Object.values(r).every((v) => typeof v !== "string" || v === v.trim())
+      );
+    const hasNoNullPrimary = (tbl: typeof m1) =>
+      tbl.rows.every((r) => {
+        const firstVal = r[tbl.columns[0]];
+        return firstVal !== null && firstVal !== "";
+      });
+
+    const noDirtyStrings = isClean(m1) && isClean(m2);
+    const noNullPrimary = hasNoNullPrimary(m1) && hasNoNullPrimary(m2);
     const numericOk = lab.expectedNumericCol
       ? m1.rows.every((r) => typeof r[lab.expectedNumericCol!] === "number") &&
         m2.rows.every((r) => typeof r[lab.expectedNumericCol!] === "number")
       : true;
     const rowCountOk =
-      m1.rows.length >= lab.expectedMinRows && m1.rows.length <= lab.expectedMaxRows;
+      m1.rows.length >= lab.expectedMinRows &&
+      m1.rows.length <= lab.expectedMaxRows &&
+      m2.rows.length >= lab.expectedMinRows &&
+      m2.rows.length <= lab.expectedMaxRows;
 
     if (colsMatch && noDirtyStrings && noNullPrimary && numericOk && rowCountOk) {
       setVerifyMsg({
@@ -205,7 +211,7 @@ export default function PowerQueryLabPage() {
         <button
           type="button"
           onClick={() =>
-            addStep({ id: `s-${Date.now()}`, type: "remove_top_rows", count: 1, label: "Remove Top 1 Row" })
+            addStep({ id: nextStepId(), type: "remove_top_rows", count: 1, label: "Remove Top 1 Row" })
           }
           className="inline-flex items-center gap-1 rounded-md border border-[var(--color-border)] bg-[var(--color-background)] px-2.5 py-1.5 text-xs font-semibold hover:border-[var(--color-primary)]"
         >
@@ -215,7 +221,7 @@ export default function PowerQueryLabPage() {
         <button
           type="button"
           onClick={() =>
-            addStep({ id: `s-${Date.now()}`, type: "promote_headers", label: "Promote Headers" })
+            addStep({ id: nextStepId(), type: "promote_headers", label: "Promote Headers" })
           }
           className="inline-flex items-center gap-1 rounded-md border border-[var(--color-border)] bg-[var(--color-background)] px-2.5 py-1.5 text-xs font-semibold hover:border-[var(--color-primary)]"
         >
@@ -225,7 +231,7 @@ export default function PowerQueryLabPage() {
         <button
           type="button"
           onClick={() =>
-            addStep({ id: `s-${Date.now()}`, type: "trim_clean", label: "Trim & Clean Text" })
+            addStep({ id: nextStepId(), type: "trim_clean", label: "Trim & Clean Text" })
           }
           className="inline-flex items-center gap-1 rounded-md border border-[var(--color-border)] bg-[var(--color-background)] px-2.5 py-1.5 text-xs font-semibold hover:border-[var(--color-primary)]"
         >
@@ -236,7 +242,7 @@ export default function PowerQueryLabPage() {
           type="button"
           onClick={() =>
             addStep({
-              id: `s-${Date.now()}`,
+              id: nextStepId(),
               type: "fill_down",
               column: outputTable.columns[0] ?? "Cabang",
               label: `Fill Down (${outputTable.columns[0] ?? "Cabang"})`,
@@ -250,7 +256,7 @@ export default function PowerQueryLabPage() {
         <button
           type="button"
           onClick={() =>
-            addStep({ id: `s-${Date.now()}`, type: "remove_duplicates", label: "Remove Duplicates" })
+            addStep({ id: nextStepId(), type: "remove_duplicates", label: "Remove Duplicates" })
           }
           className="inline-flex items-center gap-1 rounded-md border border-[var(--color-border)] bg-[var(--color-background)] px-2.5 py-1.5 text-xs font-semibold hover:border-[var(--color-primary)]"
         >
@@ -261,7 +267,7 @@ export default function PowerQueryLabPage() {
           type="button"
           onClick={() =>
             addStep({
-              id: `s-${Date.now()}`,
+              id: nextStepId(),
               type: "change_type_number",
               column: outputTable.columns[outputTable.columns.length - 1] ?? "Omzet",
               label: `Change Type Number (${outputTable.columns[outputTable.columns.length - 1]})`,
@@ -276,7 +282,7 @@ export default function PowerQueryLabPage() {
           type="button"
           onClick={() =>
             addStep({
-              id: `s-${Date.now()}`,
+              id: nextStepId(),
               type: "unpivot_columns",
               idColumns: [outputTable.columns[0] ?? "Cabang"],
               attributeName: "Bulan",
@@ -293,7 +299,7 @@ export default function PowerQueryLabPage() {
           type="button"
           onClick={() =>
             addStep({
-              id: `s-${Date.now()}`,
+              id: nextStepId(),
               type: "sort_rows",
               column: outputTable.columns[outputTable.columns.length - 1] ?? "Omzet",
               direction: "desc",

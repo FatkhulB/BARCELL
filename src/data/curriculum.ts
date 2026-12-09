@@ -1790,7 +1790,7 @@ export const MISSIONS: MissionDefinition[] = [
         staticHints: [
           "Semua baris bisa diisi dari kolom B lalu disalin ke kanan hingga kolom D.",
           "Kunci $F$3 untuk rasio HPP agar tidak bergeser saat disalin ke kolom C dan D.",
-          "B3: =B2*$F$3 | B4: =B2-B3 | B6: =B4-B5",
+          "HPP: =❬pendapatan❭*$❬rasio_hpp❭ | Laba Kotor: =❬pendapatan❭-❬hpp❭ | Laba Bersih: =❬laba_kotor❭-❬opex❭",
         ],
       },
     ],

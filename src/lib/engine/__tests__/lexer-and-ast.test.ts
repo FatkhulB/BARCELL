@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { canonicalToLocalized, localizeToCanonical } from "../regional-lexer";
+import {
+  canonicalToLocalized,
+  localizeEmbeddedFormulas,
+  localizeToCanonical,
+} from "../regional-lexer";
 import {
   colIndexToLabel,
   colLabelToIndex,
@@ -39,6 +43,20 @@ describe("Regional Formula Lexer (, <-> ;)", () => {
     const broken = '=IF(A2>1,5;"unfinished';
     expect(() => localizeToCanonical(broken, ";")).not.toThrow();
     expect(localizeToCanonical(broken, ";")).toBe('=IF(A2>1.5,"unfinished');
+  });
+
+  it("localizes formulas & syntax embedded inside Indonesian prose without mutating prose commas", () => {
+    const prose =
+      "Simpan sub terlebih dahulu, lalu gunakan =LET(sub, B2*C2, IF(sub>=1000000, 0.1, 0)) untuk hasil akhir.";
+    const localized = localizeEmbeddedFormulas(prose, ";");
+    expect(localized).toBe(
+      "Simpan sub terlebih dahulu, lalu gunakan =LET(sub; B2*C2; IF(sub>=1000000; 0,1; 0)) untuk hasil akhir."
+    );
+
+    const fnSyntax = "Sintaks LET: LET(nama1, nilai1, ekspresi_akhir), sangat rapi.";
+    expect(localizeEmbeddedFormulas(fnSyntax, ";")).toBe(
+      "Sintaks LET: LET(nama1; nilai1; ekspresi_akhir), sangat rapi."
+    );
   });
 });
 

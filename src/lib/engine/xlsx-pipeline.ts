@@ -116,11 +116,12 @@ export async function importWorkbookFromXlsx(
 
   try {
     const wb = new ExcelJS.Workbook();
-    const nodeBuf =
+    // Browser- and Node-safe ArrayBuffer conversion (avoids Node-only global Buffer in client bundles)
+    const arrayBuf: ArrayBuffer =
       bytes instanceof Uint8Array
-        ? Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-        : Buffer.from(bytes);
-    await wb.xlsx.load(nodeBuf as unknown as ArrayBuffer);
+        ? (bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer)
+        : bytes;
+    await wb.xlsx.load(arrayBuf);
 
     const sheets: SheetSnapshot[] = [];
     const warnings: string[] = [];
@@ -145,8 +146,10 @@ export async function importWorkbookFromXlsx(
           const v = cell.value;
           let raw: CellSpec["raw"] = null;
 
-          if (v && typeof v === "object" && "formula" in v && typeof v.formula === "string") {
-            raw = `=${v.formula}`;
+          if (typeof cell.formula === "string" && cell.formula.length > 0) {
+            raw = cell.formula.startsWith("=") ? cell.formula : `=${cell.formula}`;
+          } else if (v && typeof v === "object" && "formula" in v && typeof v.formula === "string") {
+            raw = v.formula.startsWith("=") ? v.formula : `=${v.formula}`;
           } else if (v && typeof v === "object" && "result" in v) {
             const r = (v as { result?: unknown }).result;
             raw =

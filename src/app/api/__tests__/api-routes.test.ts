@@ -36,6 +36,24 @@ describe("Barcell API Route Handlers", () => {
     expect(data.hint).toContain("❬");
     expect(data.antiSpoilerTriggered).toBe(false);
 
+    // Prose hint containing embedded function syntax must also localize ',' -> ';'
+    const letProseHint = await postCoachHint(
+      new Request("http://localhost/api/coach/hint", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          missionSlug: "t4-let-pph-diskon",
+          stage: 1,
+          argSeparator: ";",
+          diagnosticCodes: [],
+          isMockExam: false,
+        }),
+      })
+    );
+    expect(letProseHint.status).toBe(200);
+    const letData = await letProseHint.json();
+    expect(letData.hint).toContain("LET(nama1; nilai1;");
+
     const missing = await postCoachHint(
       new Request("http://localhost/api/coach/hint", {
         method: "POST",

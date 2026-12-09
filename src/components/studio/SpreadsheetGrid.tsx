@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   colIndexToLabel,
   formatCellAddress,
@@ -81,6 +81,21 @@ export function SpreadsheetGrid({
   const [draggingFill, setDraggingFill] = useState(false);
   const [fillPreviewEnd, setFillPreviewEnd] = useState<string | null>(null);
   const [draggingSelect, setDraggingSelect] = useState(false);
+
+  // Commit/clear active Fill Handle or Selection drag even if pointer releases outside the grid
+  useEffect(() => {
+    if (!draggingFill && !draggingSelect) return;
+    const onWindowMouseUp = () => {
+      if (draggingFill && fillPreviewEnd && fillPreviewEnd !== activeCell) {
+        onFillToCell(activeCell, fillPreviewEnd);
+      }
+      setDraggingFill(false);
+      setFillPreviewEnd(null);
+      setDraggingSelect(false);
+    };
+    window.addEventListener("mouseup", onWindowMouseUp);
+    return () => window.removeEventListener("mouseup", onWindowMouseUp);
+  }, [activeCell, draggingFill, draggingSelect, fillPreviewEnd, onFillToCell]);
 
   // Precompute reference slot highlights per cell on the current sheet
   const refHighlightByCell = useMemo(() => {

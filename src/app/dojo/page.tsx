@@ -31,10 +31,29 @@ function normalizeKeyEvent(e: KeyboardEvent): string[] {
   if (e.shiftKey) keys.push("Shift");
 
   if (!["Control", "Meta", "Alt", "Shift"].includes(e.key)) {
-    const k = e.key.length === 1 ? e.key.toUpperCase() : e.key;
+    // Map physical e.code for keys whose e.key mutates under Option/Alt or Shift on macOS/Windows
+    // (e.g. macOS Option+= emits '≠', Shift+; emits ':')
+    let k: string;
+    if (e.code === "Equal") k = "=";
+    else if (e.code === "Semicolon") k = ";";
+    else if (e.code === "Space") k = " ";
+    else if (/^Key([A-Z])$/.test(e.code)) k = e.code.slice(3);
+    else k = e.key.length === 1 ? e.key.toUpperCase() : e.key;
     keys.push(k);
   }
   return keys;
+}
+
+function mapCanonicalKeyToVisualLabel(key: string): string {
+  if (key === "Control") return "Ctrl";
+  if (key === "Meta") return "Cmd";
+  if (key === "ArrowDown") return "↓";
+  if (key === "ArrowRight") return "→";
+  if (key === "ArrowUp") return "↑";
+  if (key === "ArrowLeft") return "←";
+  if (key === " ") return "Space";
+  if (key === "Escape") return "Esc";
+  return key;
 }
 
 function comboMatches(pressed: string[], expected: string[]): boolean {
@@ -186,16 +205,7 @@ export default function DojoPage() {
   const expectedKeyLabels = new Set(
     (
       (preferences.osKeymap === "mac" ? currentPrompt?.macCombo : currentPrompt?.winCombo) ?? []
-    ).map((k) => {
-      if (k === "Control") return "Ctrl";
-      if (k === "Meta") return "Cmd";
-      if (k === "ArrowDown") return "↓";
-      if (k === "ArrowRight") return "→";
-      if (k === "ArrowUp") return "↑";
-      if (k === "ArrowLeft") return "←";
-      if (k === " ") return "Space";
-      return k;
-    })
+    ).map(mapCanonicalKeyToVisualLabel)
   );
 
   return (
@@ -397,9 +407,7 @@ export default function DojoPage() {
                       const isTarget = feedback?.kind === "miss" && expectedKeyLabels.has(keyLabel);
                       const wasPressed = lastPressedKeys.some(
                         (k) =>
-                          k.toLowerCase() === keyLabel.toLowerCase() ||
-                          (k === "Control" && keyLabel === "Ctrl") ||
-                          (k === "Meta" && keyLabel === "Cmd")
+                          mapCanonicalKeyToVisualLabel(k).toLowerCase() === keyLabel.toLowerCase()
                       );
                       return (
                         <div

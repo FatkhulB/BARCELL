@@ -4,8 +4,8 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
-  --font-sans: var(--font-jakarta), var(--font-body);
-  --font-mono: var(--font-jetbrains), var(--font-mono);
+  --font-sans: var(--font-jakarta), "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains), "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -19,21 +19,12 @@
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
-  --color-accent: var(--color-accent);
   --color-accent-foreground: var(--color-on-accent);
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
-
-  --color-sheet-surface: var(--color-sheet-surface);
-  --color-header-surface: var(--color-header-surface);
-  --color-gridline: var(--color-gridline);
-  --color-selection-ring: var(--color-selection-ring);
-  --color-selection-fill: var(--color-selection-fill);
-  --color-success: var(--color-success);
-  --color-warning: var(--color-warning);
 }
 
 html {

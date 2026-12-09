@@ -197,7 +197,9 @@ export function CommandPalette() {
             >
               <Command.Item
                 onSelect={() => {
-                  setTheme(resolvedTheme === "dark" ? "light" : "dark");
+                  const nextTheme = resolvedTheme === "dark" ? "light" : "dark";
+                  setTheme(nextTheme);
+                  updatePreferences({ theme: nextTheme });
                   setOpen(false);
                 }}
                 className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm text-[var(--color-foreground)] aria-selected:bg-[var(--color-muted)]"

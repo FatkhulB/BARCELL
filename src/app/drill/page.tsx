@@ -1,25 +1,38 @@
 "use client";
 
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, CheckCircle2, Clock, RotateCcw, XCircle, Zap } from "lucide-react";
-import { DAILY_DRILL_CARDS } from "@/data/bootcamp-labs";
-import { isItemDue } from "@/lib/engine/fsrs-lite";
+import { DAILY_DRILL_CARDS, type DailyDrillCard } from "@/data/bootcamp-labs";
+import { isItemDue, type FsrsItem } from "@/lib/engine/fsrs-lite";
 import { playTactileSound } from "@/lib/audio";
 import { useBarcellStore } from "@/lib/storage/store";
 import { cn } from "@/lib/utils";
 
-export default function DrillPage() {
-  const { preferences, drillItems, recordDrillAnswer } = useBarcellStore();
+function buildSessionDeck(drillItems: Record<string, FsrsItem>): DailyDrillCard[] {
+  const due = DAILY_DRILL_CARDS.filter((c) => {
+    const it = drillItems[c.conceptKey];
+    return !it || isItemDue(it);
+  });
+  const rest = DAILY_DRILL_CARDS.filter((c) => !due.includes(c));
+  return [...due, ...rest].slice(0, 6);
+}
 
-  const orderedDeck = useMemo(() => {
-    const due = DAILY_DRILL_CARDS.filter((c) => {
-      const it = drillItems[c.conceptKey];
-      return !it || isItemDue(it);
-    });
-    const rest = DAILY_DRILL_CARDS.filter((c) => !due.includes(c));
-    return [...due, ...rest].slice(0, 6);
-  }, [drillItems]);
+export default function DrillPage() {
+  const { hydrated, preferences, drillItems, recordDrillAnswer } = useBarcellStore();
+
+  // Freeze session deck on mount/hydration & explicit restart so answering a card
+  // never re-orders or drops the current card out from under the learner!
+  const [sessionDeck, setSessionDeck] = useState<DailyDrillCard[]>(() =>
+    DAILY_DRILL_CARDS.slice(0, 6)
+  );
+  const deckInitializedRef = useRef(false);
+
+  useEffect(() => {
+    if (!hydrated || deckInitializedRef.current) return;
+    deckInitializedRef.current = true;
+    setSessionDeck(buildSessionDeck(drillItems));
+  }, [drillItems, hydrated]);
 
   const [cardIdx, setCardIdx] = useState(0);
   const [selected, setSelected] = useState<number | null>(null);
@@ -27,7 +40,7 @@ export default function DrillPage() {
   const [done, setDone] = useState(false);
   const cardShownAtRef = useRef<number>(Date.now());
 
-  const card = orderedDeck[cardIdx];
+  const card = sessionDeck[cardIdx];
 
   const handleChoose = (optIdx: number) => {
     if (selected !== null || !card) return;
@@ -46,7 +59,7 @@ export default function DrillPage() {
   };
 
   const handleNext = () => {
-    if (cardIdx + 1 < orderedDeck.length) {
+    if (cardIdx + 1 < sessionDeck.length) {
       setCardIdx((i) => i + 1);
       setSelected(null);
       cardShownAtRef.current = Date.now();
@@ -54,6 +67,15 @@ export default function DrillPage() {
       setDone(true);
       playTactileSound("star_win", preferences.audioEnabled);
     }
+  };
+
+  const restartSession = () => {
+    setSessionDeck(buildSessionDeck(drillItems));
+    setCardIdx(0);
+    setSelected(null);
+    setCorrectCount(0);
+    setDone(false);
+    cardShownAtRef.current = Date.now();
   };
 
   const fsrsMeta = card ? drillItems[card.conceptKey] : undefined;
@@ -72,7 +94,7 @@ export default function DrillPage() {
         </div>
         {!done && card && (
           <span className="tabular-cell rounded-full bg-[var(--color-muted)] px-3 py-1 text-xs font-bold">
-            Kartu {cardIdx + 1} / {orderedDeck.length} · Tier {card.tier}
+            Kartu {cardIdx + 1} / {sessionDeck.length} · Tier {card.tier}
           </span>
         )}
       </div>
@@ -140,7 +162,7 @@ export default function DrillPage() {
                 onClick={handleNext}
                 className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-4 py-2 text-xs font-bold text-[var(--color-on-primary)]"
               >
-                <span>{cardIdx + 1 === orderedDeck.length ? "Selesaikan Drill" : "Kartu Berikutnya"}</span>
+                <span>{cardIdx + 1 === sessionDeck.length ? "Selesaikan Drill" : "Kartu Berikutnya"}</span>
                 <ArrowRight className="h-3.5 w-3.5" />
               </button>
             </div>
@@ -153,7 +175,7 @@ export default function DrillPage() {
             Daily Drill Tuntas!
           </h2>
           <p className="tabular-cell mt-2 text-sm text-[var(--color-muted-foreground)]">
-            Skor: <strong>{correctCount}/{orderedDeck.length}</strong> · Jadwal FSRS-lite Anda otomatis diperbarui.
+            Skor: <strong>{correctCount}/{sessionDeck.length}</strong> · Jadwal FSRS-lite Anda otomatis diperbarui.
           </p>
           <div className="mt-6 flex flex-wrap justify-center gap-2">
             <Link
@@ -165,13 +187,7 @@ export default function DrillPage() {
             </Link>
             <button
               type="button"
-              onClick={() => {
-                setCardIdx(0);
-                setSelected(null);
-                setCorrectCount(0);
-                setDone(false);
-                cardShownAtRef.current = Date.now();
-              }}
+              onClick={restartSession}
               className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-4 py-2.5 text-sm font-semibold"
             >
               <RotateCcw className="h-4 w-4" />

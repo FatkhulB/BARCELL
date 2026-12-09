@@ -21,7 +21,7 @@ create table if not exists public.users (
 );
 
 create table if not exists public.sync_logs (
-  client_sync_id uuid primary key,
+  client_sync_id text primary key,
   user_id uuid not null references public.users(id) on delete cascade,
   summary_json jsonb not null,
   processed_at timestamptz not null default now()
@@ -72,6 +72,10 @@ create table if not exists public.saved_workbooks (
   is_conflict_archive boolean not null default false,
   updated_at timestamptz not null default now()
 );
+
+create unique index if not exists saved_workbooks_active_uniq
+  on public.saved_workbooks (user_id, mission_id)
+  where (is_conflict_archive = false);
 
 create table if not exists public.dojo_records (
   user_id uuid not null references public.users(id) on delete cascade,

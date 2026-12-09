@@ -32,8 +32,12 @@ import {
 } from "@/lib/engine/cell-coords";
 import { extractFormulaReferences } from "@/lib/engine/formula-ast";
 import { cloneWorkbook, gradeMissionSubmission, valuesMatch } from "@/lib/engine/grader";
-import { canonicalToLocalized, localizeToCanonical } from "@/lib/engine/regional-lexer";
-import type { GradeResult, MissionDefinition, WorkbookSnapshot } from "@/lib/engine/types";
+import {
+  canonicalToLocalized,
+  localizeEmbeddedFormulas,
+  localizeToCanonical,
+} from "@/lib/engine/regional-lexer";
+import type { ArgSeparator, GradeResult, MissionDefinition, WorkbookSnapshot } from "@/lib/engine/types";
 import {
   buildXRaySteps,
   evaluateWorkbook,
@@ -52,7 +56,45 @@ interface SpreadsheetStudioProps {
   nextMissionHref?: string;
   nextMissionTitle?: string;
   isMockExam?: boolean;
+  initialSnapshot?: WorkbookSnapshot;
+  onWorkbookChange?: (wb: WorkbookSnapshot) => void;
   onExamGraded?: (result: GradeResult) => void;
+}
+
+function formatCrossSheetPrefix(sheetName: string): string {
+  if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(sheetName)) {
+    return `${sheetName}!`;
+  }
+  return `'${sheetName.replace(/'/g, "''")}'!`;
+}
+
+/**
+ * Renders lightweight inline markdown (`**bold**` and `` `code` ``) with regional formula localization
+ * so mission briefs and step instructions never display raw backticks or asterisks.
+ */
+function renderInlineRichText(raw: string, sep: ArgSeparator): React.ReactNode {
+  const localized = localizeEmbeddedFormulas(raw, sep);
+  const parts = localized.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      return (
+        <strong key={idx} className="font-semibold text-[var(--color-foreground)]">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+      return (
+        <code
+          key={idx}
+          className="tabular-cell rounded bg-[var(--color-muted)] px-1 py-0.5 text-[11px] font-semibold text-[var(--color-primary)]"
+        >
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
 }
 
 export function SpreadsheetStudio({
@@ -60,18 +102,28 @@ export function SpreadsheetStudio({
   nextMissionHref,
   nextMissionTitle,
   isMockExam = false,
+  initialSnapshot,
+  onWorkbookChange,
   onExamGraded,
 }: SpreadsheetStudioProps) {
-  const { preferences, updatePreferences, recordMissionResult, saveWorkbookDraft } =
-    useBarcellStore();
+  const {
+    hydrated,
+    preferences,
+    workbooks,
+    updatePreferences,
+    recordMissionResult,
+    saveWorkbookDraft,
+  } = useBarcellStore();
   const sep = preferences.argSeparator;
 
   const [workbook, setWorkbook] = useState<WorkbookSnapshot>(() =>
-    cloneWorkbook(mission.initialWorkbook)
+    cloneWorkbook(initialSnapshot ?? mission.initialWorkbook)
   );
   const [undoStack, setUndoStack] = useState<WorkbookSnapshot[]>([]);
   const [redoStack, setRedoStack] = useState<WorkbookSnapshot[]>([]);
-  const [activeSheet, setActiveSheet] = useState(mission.initialWorkbook.activeSheet);
+  const [activeSheet, setActiveSheet] = useState(
+    (initialSnapshot ?? mission.initialWorkbook).activeSheet
+  );
   const [activeCell, setActiveCell] = useState(
     mission.gradingRules.targetCells[0] ?? "A1"
   );
@@ -79,8 +131,10 @@ export function SpreadsheetStudio({
     mission.gradingRules.targetCells[0] ?? "A1"
   );
   const [isEditing, setIsEditing] = useState(false);
+  const [editingOrigin, setEditingOrigin] = useState<{ sheet: string; cell: string } | null>(null);
   const [draftValue, setDraftValue] = useState("");
   const [cursorPos, setCursorPos] = useState(0);
+  const [isMobileViewport, setIsMobileViewport] = useState(false);
   const [xrayOpen, setXrayOpen] = useState(false);
   const [showDependents, setShowDependents] = useState(false);
   const [showConnectors, setShowConnectors] = useState(true);
@@ -104,10 +158,24 @@ export function SpreadsheetStudio({
   const formulaInputRef = useRef<HTMLInputElement>(null);
   const briefPaneRef = useRef<HTMLDivElement>(null);
   const sheetTabsRef = useRef<HTMLDivElement>(null);
+  const restoredMissionIdRef = useRef<string | null>(null);
+  const userMutatedRef = useRef(false);
+  const initialSnapshotRef = useRef(initialSnapshot);
+  initialSnapshotRef.current = initialSnapshot;
 
-  // Reset studio state when mission changes
+  // Detect <768px mobile viewport so FormulaBar switches inputMode="none" when Smart Deck is active
   useEffect(() => {
-    const fresh = cloneWorkbook(mission.initialWorkbook);
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(max-width: 767px)");
+    const sync = () => setIsMobileViewport(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
+
+  // Reset studio state only when switching to a different mission (never on live draft callbacks)
+  useEffect(() => {
+    const fresh = cloneWorkbook(initialSnapshotRef.current ?? mission.initialWorkbook);
     setWorkbook(fresh);
     setUndoStack([]);
     setRedoStack([]);
@@ -116,13 +184,31 @@ export function SpreadsheetStudio({
     setActiveCell(firstTarget);
     setSelectionEnd(firstTarget);
     setIsEditing(false);
+    setEditingOrigin(null);
     setGradeResult(null);
     setShowCelebration(false);
     setSenseiStage(0);
     setSenseiHints([]);
     setClinicAnswerIdx(null);
+    restoredMissionIdRef.current = null;
+    userMutatedRef.current = false;
     setRevision((r) => r + 1);
   }, [mission]);
+
+  // Hydrate previously saved IndexedDB / cloud workbook draft for non-exam missions
+  useEffect(() => {
+    if (isMockExam || initialSnapshot || !hydrated || userMutatedRef.current) return;
+    if (restoredMissionIdRef.current === mission.id) return;
+    restoredMissionIdRef.current = mission.id;
+    const saved = workbooks[mission.id]?.snapshot;
+    if (!saved || !Array.isArray(saved.sheets) || saved.sheets.length === 0) return;
+    const expectedSheets = mission.initialWorkbook.sheets.map((s) => s.name);
+    const savedNames = new Set(saved.sheets.map((s) => s.name));
+    if (expectedSheets.every((name) => savedNames.has(name))) {
+      setWorkbook(cloneWorkbook(saved));
+      setRevision((r) => r + 1);
+    }
+  }, [hydrated, initialSnapshot, isMockExam, mission.id, mission.initialWorkbook.sheets, workbooks]);
 
   const evaluated = useMemo(
     () => evaluateWorkbook(workbook, sep),
@@ -136,24 +222,29 @@ export function SpreadsheetStudio({
     if (isEditing) return;
     const rawSheet = workbook.sheets.find((s) => s.name === activeSheet);
     const raw = rawSheet?.cells[activeCell]?.raw;
+    let nextDraft = "";
     if (raw === null || raw === undefined) {
-      setDraftValue("");
+      nextDraft = "";
     } else if (typeof raw === "string" && raw.trim().startsWith("=")) {
-      setDraftValue(canonicalToLocalized(raw.trim(), sep));
+      nextDraft = canonicalToLocalized(raw.trim(), sep);
     } else {
-      setDraftValue(String(raw));
+      nextDraft = String(raw);
     }
+    setDraftValue(nextDraft);
+    setCursorPos(nextDraft.length);
   }, [activeCell, activeSheet, isEditing, sep, workbook]);
 
   // Detect POINT mode (clicking a cell inserts its coordinate when typing after = ( , ; : + - * / & < >)
   const isPointMode = useMemo(() => {
     if (!isEditing || !draftValue.startsWith("=")) return false;
-    const before = draftValue.slice(0, cursorPos || draftValue.length);
+    const safePos = Math.max(0, Math.min(cursorPos, draftValue.length));
+    const before = draftValue.slice(0, safePos);
     return /[=(,;:+*/&<>-]\s*$/.test(before);
   }, [cursorPos, draftValue, isEditing]);
 
   // Extract formula references for colorblind-safe highlights + SVG Data-Flow Connectors
   const { refs: formulaRefs, overflowCount } = useMemo(() => {
+    const originSheet = editingOrigin?.sheet ?? activeSheet;
     const formulaSource = isEditing
       ? localizeToCanonical(draftValue, sep)
       : (() => {
@@ -161,8 +252,8 @@ export function SpreadsheetStudio({
           return typeof raw === "string" ? raw : "";
         })();
     if (!formulaSource.trim().startsWith("=")) return { refs: [], overflowCount: 0 };
-    return extractFormulaReferences(formulaSource.trim(), activeSheet);
-  }, [activeCell, activeSheet, draftValue, isEditing, sep, workbook]);
+    return extractFormulaReferences(formulaSource.trim(), originSheet);
+  }, [activeCell, activeSheet, draftValue, editingOrigin?.sheet, isEditing, sep, workbook]);
 
   const dependents = useMemo(
     () => getCellDependents(workbook, activeSheet, activeCell),
@@ -179,23 +270,49 @@ export function SpreadsheetStudio({
     [mission.gradingRules.targetCells]
   );
 
+  const persistWorkbookSnapshot = useCallback(
+    (nextWb: WorkbookSnapshot) => {
+      onWorkbookChange?.(nextWb);
+      if (!isMockExam) {
+        saveWorkbookDraft(mission.id, nextWb);
+      }
+    },
+    [isMockExam, mission.id, onWorkbookChange, saveWorkbookDraft]
+  );
+
   const pushWorkbookMutation = useCallback(
     (mutator: (draft: WorkbookSnapshot) => void) => {
-      setWorkbook((prev) => {
-        setUndoStack((u) => [...u.slice(-99), cloneWorkbook(prev)]);
-        setRedoStack([]);
-        const next = cloneWorkbook(prev);
-        mutator(next);
-        saveWorkbookDraft(mission.id, next);
-        return next;
-      });
+      userMutatedRef.current = true;
+      const previous = cloneWorkbook(workbook);
+      const next = cloneWorkbook(workbook);
+      mutator(next);
+      setUndoStack((u) => [...u.slice(-99), previous]);
+      setRedoStack([]);
+      setWorkbook(next);
       setRevision((r) => r + 1);
+      persistWorkbookSnapshot(next);
     },
-    [mission.id, saveWorkbookDraft]
+    [persistWorkbookSnapshot, workbook]
+  );
+
+  const beginEditing = useCallback(
+    (nextDraft?: string, nextCursor?: number) => {
+      if (!isEditing) {
+        setEditingOrigin({ sheet: activeSheet, cell: activeCell });
+        setIsEditing(true);
+      }
+      if (nextDraft !== undefined) {
+        setDraftValue(nextDraft);
+        setCursorPos(nextCursor ?? nextDraft.length);
+      }
+    },
+    [activeCell, activeSheet, isEditing]
   );
 
   const commitDraft = useCallback(
-    (moveAfter?: "down" | "right") => {
+    (moveAfter?: "down" | "right" | "up" | "left") => {
+      const targetSheet = editingOrigin?.sheet ?? activeSheet;
+      const targetCell = editingOrigin?.cell ?? activeCell;
       const trimmed = draftValue.trim();
       let parsedRaw: string | number | boolean | null = null;
       if (trimmed === "") {
@@ -215,29 +332,47 @@ export function SpreadsheetStudio({
       }
 
       pushWorkbookMutation((wb) => {
-        const s = wb.sheets.find((x) => x.name === activeSheet);
+        const s = wb.sheets.find((x) => x.name === targetSheet);
         if (!s) return;
-        const prevCell = s.cells[activeCell];
+        const prevCell = s.cells[targetCell];
         if (parsedRaw === null) {
-          if (prevCell) s.cells[activeCell] = { ...prevCell, raw: null };
+          if (prevCell) s.cells[targetCell] = { ...prevCell, raw: null };
         } else {
-          s.cells[activeCell] = { ...(prevCell ?? {}), raw: parsedRaw };
+          s.cells[targetCell] = { ...(prevCell ?? {}), raw: parsedRaw };
         }
       });
 
       playTactileSound("tick", preferences.audioEnabled);
       setIsEditing(false);
-      setLiveAnnouncement(`Sel ${activeCell} diperbarui`);
+      setEditingOrigin(null);
+      if (targetSheet !== activeSheet) {
+        setActiveSheet(targetSheet);
+      }
+      setLiveAnnouncement(`Sel ${targetCell} diperbarui`);
 
       if (moveAfter) {
-        const p = parseCellAddress(activeCell);
-        if (p && currentEvalSheet) {
-          const nr = moveAfter === "down" ? Math.min(currentEvalSheet.rows - 1, p.row + 1) : p.row;
-          const nc = moveAfter === "right" ? Math.min(currentEvalSheet.cols - 1, p.col + 1) : p.col;
+        const p = parseCellAddress(targetCell);
+        const targetEvalSheet = evaluated.sheets[targetSheet] ?? currentEvalSheet;
+        if (p && targetEvalSheet) {
+          const nr =
+            moveAfter === "down"
+              ? Math.min(targetEvalSheet.rows - 1, p.row + 1)
+              : moveAfter === "up"
+                ? Math.max(0, p.row - 1)
+                : p.row;
+          const nc =
+            moveAfter === "right"
+              ? Math.min(targetEvalSheet.cols - 1, p.col + 1)
+              : moveAfter === "left"
+                ? Math.max(0, p.col - 1)
+                : p.col;
           const nextAddr = formatCellAddress(nc, nr);
           setActiveCell(nextAddr);
           setSelectionEnd(nextAddr);
         }
+      } else {
+        setActiveCell(targetCell);
+        setSelectionEnd(targetCell);
       }
     },
     [
@@ -245,6 +380,8 @@ export function SpreadsheetStudio({
       activeSheet,
       currentEvalSheet,
       draftValue,
+      editingOrigin,
+      evaluated.sheets,
       preferences.audioEnabled,
       pushWorkbookMutation,
       sep,
@@ -252,21 +389,27 @@ export function SpreadsheetStudio({
   );
 
   const handleCycleF4 = useCallback(() => {
-    const targetFormula = isEditing ? draftValue : draftValue;
-    if (!targetFormula.startsWith("=")) return;
-    const pos = formulaInputRef.current?.selectionStart ?? cursorPos;
-    const res = cycleF4AtCursor(targetFormula, pos);
+    if (!draftValue.startsWith("=")) return;
+    // Only trust input.selectionStart when the input is actively focused;
+    // when typing via MobileSmartFormulaDeck the unfocused input reports selectionStart === 0!
+    const inputFocused =
+      typeof document !== "undefined" && document.activeElement === formulaInputRef.current;
+    const pos =
+      inputFocused && formulaInputRef.current?.selectionStart !== null && formulaInputRef.current?.selectionStart !== undefined
+        ? formulaInputRef.current.selectionStart
+        : cursorPos;
+    const res = cycleF4AtCursor(draftValue, pos);
     if (res.cycled) {
-      setIsEditing(true);
-      setDraftValue(res.formula);
-      setCursorPos(res.cursorPos);
+      beginEditing(res.formula, res.cursorPos);
       playTactileSound("tick", preferences.audioEnabled);
-      setTimeout(() => {
-        formulaInputRef.current?.focus();
-        formulaInputRef.current?.setSelectionRange(res.cursorPos, res.cursorPos);
-      }, 0);
+      if (!isMobileViewport || osKeyboardOpen) {
+        setTimeout(() => {
+          formulaInputRef.current?.focus();
+          formulaInputRef.current?.setSelectionRange(res.cursorPos, res.cursorPos);
+        }, 0);
+      }
     }
-  }, [cursorPos, draftValue, isEditing, preferences.audioEnabled]);
+  }, [beginEditing, cursorPos, draftValue, isMobileViewport, osKeyboardOpen, preferences.audioEnabled]);
 
   const handleFillRange = useCallback(
     (originAddr: string, destAddr: string) => {
@@ -330,26 +473,24 @@ export function SpreadsheetStudio({
   );
 
   const handleUndo = useCallback(() => {
-    setUndoStack((u) => {
-      if (u.length === 0) return u;
-      const previous = u[u.length - 1];
-      setRedoStack((r) => [...r, cloneWorkbook(workbook)]);
-      setWorkbook(previous);
-      setRevision((v) => v + 1);
-      return u.slice(0, -1);
-    });
-  }, [workbook]);
+    if (undoStack.length === 0) return;
+    const previous = undoStack[undoStack.length - 1];
+    setUndoStack((u) => u.slice(0, -1));
+    setRedoStack((r) => [...r, cloneWorkbook(workbook)]);
+    setWorkbook(previous);
+    setRevision((v) => v + 1);
+    persistWorkbookSnapshot(previous);
+  }, [persistWorkbookSnapshot, undoStack, workbook]);
 
   const handleRedo = useCallback(() => {
-    setRedoStack((r) => {
-      if (r.length === 0) return r;
-      const next = r[r.length - 1];
-      setUndoStack((u) => [...u, cloneWorkbook(workbook)]);
-      setWorkbook(next);
-      setRevision((v) => v + 1);
-      return r.slice(0, -1);
-    });
-  }, [workbook]);
+    if (redoStack.length === 0) return;
+    const next = redoStack[redoStack.length - 1];
+    setRedoStack((r) => r.slice(0, -1));
+    setUndoStack((u) => [...u, cloneWorkbook(workbook)]);
+    setWorkbook(next);
+    setRevision((v) => v + 1);
+    persistWorkbookSnapshot(next);
+  }, [persistWorkbookSnapshot, redoStack, workbook]);
 
   const handleRunGrader = useCallback(() => {
     const res = gradeMissionSubmission(mission, workbook, {
@@ -475,7 +616,8 @@ export function SpreadsheetStudio({
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
         e.preventDefault();
-        handleUndo();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
         return;
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") {
@@ -492,19 +634,29 @@ export function SpreadsheetStudio({
         }
         return;
       }
-      if (e.altKey && e.key === "=") {
+      if (e.altKey && (e.key === "=" || e.code === "Equal")) {
         e.preventDefault();
-        // AutoSum upward numeric column
+        // AutoSum upward numeric column (avoiding self-reference on row 1-2)
         const colLabel = formatCellAddress(p.col, 0).replace(/\d+$/, "");
-        const autoFormula = `=SUM(${colLabel}2:${colLabel}${Math.max(2, p.row)})`;
-        setDraftValue(autoFormula);
-        setIsEditing(true);
-        setTimeout(() => formulaInputRef.current?.focus(), 0);
+        let autoFormula = "=SUM(";
+        if (p.row >= 2) {
+          autoFormula = `=SUM(${colLabel}2:${colLabel}${p.row})`;
+        } else if (p.col >= 2) {
+          const prevCol = formatCellAddress(p.col - 1, 0).replace(/\d+$/, "");
+          autoFormula = `=SUM(B${p.row + 1}:${prevCol}${p.row + 1})`;
+        } else {
+          autoFormula = "=SUM()";
+        }
+        beginEditing(autoFormula, autoFormula.length);
+        setTimeout(() => {
+          formulaInputRef.current?.focus();
+          formulaInputRef.current?.setSelectionRange(autoFormula.length, autoFormula.length);
+        }, 0);
         return;
       }
       if (e.key === "F2") {
         e.preventDefault();
-        setIsEditing(true);
+        beginEditing();
         setTimeout(() => formulaInputRef.current?.focus(), 0);
         return;
       }
@@ -527,20 +679,21 @@ export function SpreadsheetStudio({
           }
         });
         setDraftValue("");
+        setCursorPos(0);
         return;
       }
 
-      // Navigation arrows
+      // Navigation arrows (supports Shift+Enter up & Shift+Tab left)
       let dRow = 0;
       let dCol = 0;
-      if (e.key === "ArrowUp") dRow = -1;
+      if (e.key === "ArrowUp" || (e.key === "Enter" && e.shiftKey)) dRow = -1;
       else if (e.key === "ArrowDown" || e.key === "Enter") dRow = 1;
-      else if (e.key === "ArrowLeft") dCol = -1;
+      else if (e.key === "ArrowLeft" || (e.key === "Tab" && e.shiftKey)) dCol = -1;
       else if (e.key === "ArrowRight" || e.key === "Tab") dCol = 1;
 
       if (dRow !== 0 || dCol !== 0) {
         e.preventDefault();
-        const curEnd = e.shiftKey ? parseCellAddress(selectionEnd) ?? p : p;
+        const curEnd = e.shiftKey && e.key.startsWith("Arrow") ? parseCellAddress(selectionEnd) ?? p : p;
         const nr = Math.max(0, Math.min(currentEvalSheet.rows - 1, curEnd.row + dRow));
         const nc = Math.max(0, Math.min(currentEvalSheet.cols - 1, curEnd.col + dCol));
         const nextAddr = formatCellAddress(nc, nr);
@@ -556,9 +709,7 @@ export function SpreadsheetStudio({
       // Direct typing starts ENTER_TYPING mode cleanly
       if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
-        setDraftValue(e.key);
-        setCursorPos(1);
-        setIsEditing(true);
+        beginEditing(e.key, 1);
         setTimeout(() => {
           formulaInputRef.current?.focus();
           formulaInputRef.current?.setSelectionRange(1, 1);
@@ -568,6 +719,7 @@ export function SpreadsheetStudio({
     [
       activeCell,
       activeSheet,
+      beginEditing,
       currentEvalSheet,
       handleCycleF4,
       handleDoubleClickFillHandle,
@@ -622,7 +774,7 @@ export function SpreadsheetStudio({
         {mission.titleId}
       </h1>
       <p className="mt-1 text-sm leading-relaxed text-[var(--color-muted-foreground)]">
-        {mission.businessContextMd.replace(/\*\*/g, "")}
+        {renderInlineRichText(mission.businessContextMd, sep)}
       </p>
 
       {/* Interactive Step Checklist */}
@@ -667,7 +819,7 @@ export function SpreadsheetStudio({
                     </span>
                   </div>
                   <p className="mt-1 text-xs leading-relaxed text-[var(--color-muted-foreground)]">
-                    {step.instructionMd}
+                    {renderInlineRichText(step.instructionMd, sep)}
                   </p>
                 </div>
               </div>
@@ -993,9 +1145,15 @@ export function SpreadsheetStudio({
           <button
             type="button"
             onClick={() => {
-              setWorkbook(cloneWorkbook(mission.initialWorkbook));
+              const resetWb = cloneWorkbook(mission.initialWorkbook);
+              setWorkbook(resetWb);
+              setUndoStack([]);
+              setRedoStack([]);
+              setIsEditing(false);
+              setEditingOrigin(null);
               setGradeResult(null);
               setRevision((r) => r + 1);
+              persistWorkbookSnapshot(resetWb);
             }}
             title="Reset sheet ke kondisi awal"
             aria-label="Reset sheet"
@@ -1018,21 +1176,30 @@ export function SpreadsheetStudio({
       {/* Formula Bar */}
       <FormulaBar
         inputRef={formulaInputRef}
-        activeCell={activeCell}
+        activeCell={
+          editingOrigin && editingOrigin.sheet !== activeSheet
+            ? `${editingOrigin.sheet}!${editingOrigin.cell}`
+            : (editingOrigin?.cell ?? activeCell)
+        }
         draftValue={draftValue}
+        cursorPos={cursorPos}
         isEditing={isEditing}
         isErrorShake={errorShake}
         argSeparator={sep}
-        inputMode={osKeyboardOpen ? "text" : "text"}
+        inputMode={isMobileViewport && !osKeyboardOpen ? "none" : "text"}
         onChange={(next, pos) => {
-          setIsEditing(true);
-          setDraftValue(next);
-          setCursorPos(pos);
+          beginEditing(next, pos);
         }}
-        onFocusEdit={() => setIsEditing(true)}
+        onCursorChange={(pos) => setCursorPos(pos)}
+        onFocusEdit={() => beginEditing()}
         onCommit={() => commitDraft("down")}
         onCancel={() => {
+          const originSheet = editingOrigin?.sheet;
           setIsEditing(false);
+          setEditingOrigin(null);
+          if (originSheet && originSheet !== activeSheet) {
+            setActiveSheet(originSheet);
+          }
         }}
         onCycleF4={handleCycleF4}
         onJumpAddress={(addr) => {
@@ -1076,23 +1243,27 @@ export function SpreadsheetStudio({
             }
           }}
           onPointInsertRef={(addr) => {
+            const originSheet = editingOrigin?.sheet ?? activeSheet;
             const refToken =
-              activeSheet !== mission.initialWorkbook.activeSheet
-                ? `${activeSheet}!${addr}`
+              activeSheet !== originSheet
+                ? `${formatCrossSheetPrefix(activeSheet)}${addr}`
                 : addr;
-            const before = draftValue.slice(0, cursorPos || draftValue.length);
-            const after = draftValue.slice(cursorPos || draftValue.length);
+            const safePos = Math.max(0, Math.min(cursorPos, draftValue.length));
+            const before = draftValue.slice(0, safePos);
+            const after = draftValue.slice(safePos);
             const next = `${before}${refToken}${after}`;
-            setDraftValue(next);
             const nextPos = before.length + refToken.length;
+            setDraftValue(next);
             setCursorPos(nextPos);
-            setTimeout(() => {
-              formulaInputRef.current?.focus();
-              formulaInputRef.current?.setSelectionRange(nextPos, nextPos);
-            }, 0);
+            if (!isMobileViewport || osKeyboardOpen) {
+              setTimeout(() => {
+                formulaInputRef.current?.focus();
+                formulaInputRef.current?.setSelectionRange(nextPos, nextPos);
+              }, 0);
+            }
           }}
           onStartEdit={() => {
-            setIsEditing(true);
+            beginEditing();
             setTimeout(() => formulaInputRef.current?.focus(), 0);
           }}
           onFillToCell={handleFillRange}
@@ -1124,7 +1295,12 @@ export function SpreadsheetStudio({
               type="button"
               role="tab"
               aria-selected={s.name === activeSheet}
-              onClick={() => setActiveSheet(s.name)}
+              onClick={() => {
+                if (isEditing && !isPointMode) {
+                  commitDraft();
+                }
+                setActiveSheet(s.name);
+              }}
               className={cn(
                 "rounded-t-md border px-3 py-1 text-xs font-semibold transition-colors",
                 s.name === activeSheet
@@ -1147,24 +1323,27 @@ export function SpreadsheetStudio({
         suggestedFunctions={mission.gradingRules.astChecks.requiredFunctions ?? ["SUM", "IF"]}
         osKeyboardOpen={osKeyboardOpen}
         onInsertToken={(tok) => {
-          setIsEditing(true);
-          setDraftValue((prev) => {
-            const next = prev + tok;
-            setCursorPos(next.length);
-            return next;
-          });
+          const safePos = Math.max(0, Math.min(cursorPos, draftValue.length));
+          const next = draftValue.slice(0, safePos) + tok + draftValue.slice(safePos);
+          beginEditing(next, safePos + tok.length);
         }}
         onBackspace={() => {
-          setIsEditing(true);
-          setDraftValue((prev) => {
-            const next = prev.slice(0, -1);
-            setCursorPos(next.length);
-            return next;
-          });
+          const safePos = Math.max(0, Math.min(cursorPos, draftValue.length));
+          if (safePos === 0) return;
+          const next = draftValue.slice(0, safePos - 1) + draftValue.slice(safePos);
+          beginEditing(next, safePos - 1);
         }}
         onCycleF4={handleCycleF4}
         onCommit={() => commitDraft("down")}
-        onToggleOsKeyboard={() => setOsKeyboardOpen((v) => !v)}
+        onToggleOsKeyboard={() => {
+          const nextOpen = !osKeyboardOpen;
+          setOsKeyboardOpen(nextOpen);
+          if (nextOpen) {
+            setTimeout(() => formulaInputRef.current?.focus(), 0);
+          } else {
+            formulaInputRef.current?.blur();
+          }
+        }}
       />
     </div>
   );

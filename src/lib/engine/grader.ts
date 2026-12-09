@@ -396,6 +396,126 @@ export function gradeMissionSubmission(
 }
 
 /**
+ * Extracts balanced candidate `=...` Excel formulas from freeform text (LLM hints, prose, markdown)
+ * without swallowing trailing prose parentheses, and supports comparison operators (<, <=, <>),
+ * unary prefixes (=-PMT(...)), and parenthesized arithmetic (=B2*(1-$F$1)).
+ */
+export function extractFormulaCandidates(text: string): string[] {
+  const candidates: string[] = [];
+  let i = 0;
+
+  while (i < text.length) {
+    const ch = text[i];
+    const prev = i > 0 ? text[i - 1] : "";
+    const isFormulaStart =
+      ch === "=" &&
+      (i === 0 || /[\s`("':[]/.test(prev)) &&
+      i + 1 < text.length &&
+      /[A-Za-z0-9_($\-+❬]/.test(text[i + 1]);
+
+    if (!isFormulaStart) {
+      i++;
+      continue;
+    }
+
+    let j = i + 1;
+    let parenDepth = 0;
+    let braceDepth = 0;
+    let inStr = false;
+    let inPlaceholder = false;
+
+    while (j < text.length) {
+      const c = text[j];
+      if (inStr) {
+        if (c === '"') {
+          if (text[j + 1] === '"') {
+            j += 2;
+            continue;
+          }
+          inStr = false;
+        }
+        j++;
+        continue;
+      }
+      if (inPlaceholder) {
+        if (c === "❭") inPlaceholder = false;
+        j++;
+        continue;
+      }
+      if (c === '"') {
+        inStr = true;
+        j++;
+        continue;
+      }
+      if (c === "❬") {
+        inPlaceholder = true;
+        j++;
+        continue;
+      }
+      if (c === "(") {
+        parenDepth++;
+        j++;
+        continue;
+      }
+      if (c === ")") {
+        if (parenDepth === 0) break;
+        parenDepth--;
+        j++;
+        continue;
+      }
+      if (c === "{") {
+        braceDepth++;
+        j++;
+        continue;
+      }
+      if (c === "}") {
+        if (braceDepth === 0) break;
+        braceDepth--;
+        j++;
+        continue;
+      }
+      if (c === "`" || c === "\n" || c === "\r") break;
+
+      if (parenDepth === 0 && braceDepth === 0) {
+        // Sentence-ending punctuation outside parens/strings terminates formula
+        if (
+          (c === "." || c === "?" || c === "!") &&
+          (j + 1 >= text.length || /[\s`"')]/.test(text[j + 1]))
+        ) {
+          break;
+        }
+        // Whitespace outside parens ends formula unless connecting operators
+        if (/\s/.test(c)) {
+          let k = j;
+          while (k < text.length && /\s/.test(text[k])) k++;
+          const nextCh = text[k] ?? "";
+          const prevCh = text[j - 1] ?? "";
+          const opChars = "+-*/^&=<>";
+          if (!opChars.includes(nextCh) && !opChars.includes(prevCh)) {
+            break;
+          }
+        }
+      }
+
+      j++;
+    }
+
+    const candidate = text.slice(i, j).trim();
+    // Must contain at least a function call `(` or an operator/cell ref (not bare `=10` or `=A`)
+    if (
+      candidate.length >= 3 &&
+      (candidate.includes("(") || /[+\-*/^&]/.test(candidate.slice(1)) || /\$?[A-Za-z]{1,3}\$?\d+/.test(candidate))
+    ) {
+      candidates.push(candidate);
+    }
+
+    i = Math.max(i + 1, j);
+  }
+
+  return candidates;
+}
+
+/**
  * Server/Client Anti-Spoiler Validator for Barcell Sensei (PRD.md §6.2).
  * Extracts any `=...` formula candidates from text and verifies none pass D1 on the active mission.
  */
@@ -404,45 +524,89 @@ export function validateAntiSpoilerHint(
   candidateText: string,
   sep: ArgSeparator = ","
 ): { safe: boolean; leakedFormula?: string } {
-  const formulaRegex = /=[A-Za-z][A-Za-z0-9_.]*\([^`\n]*\)|=[$]?[A-Za-z]{1,3}[$]?\d+[+\-*/^&][$]?[A-Za-z]{1,3}[$]?\d+/g;
-  const matches = candidateText.match(formulaRegex) ?? [];
+  const matches = extractFormulaCandidates(candidateText);
   if (matches.length === 0) return { safe: true };
 
   const targetSheetName = mission.gradingRules.sheet ?? mission.initialWorkbook.activeSheet;
   const firstTarget = mission.gradingRules.targetCells[0];
   if (!firstTarget) return { safe: true };
 
+  const anglePlaceholderRe = /<[A-Za-z_][A-Za-z0-9_\s-]*>/;
+
   for (const rawCandidate of matches) {
-    // Placeholders like ❬nilai_dicari❭ are intentional Stage-3 skeletons, never executable leaks
-    if (rawCandidate.includes("❬") || rawCandidate.includes("❭") || rawCandidate.includes("<")) {
+    // Placeholders like ❬nilai_dicari❭ or <range_data> are intentional Stage-3 skeletons,
+    // whereas real comparison operators (<, <=, <>) MUST still be evaluated!
+    if (
+      rawCandidate.includes("❬") ||
+      rawCandidate.includes("❭") ||
+      anglePlaceholderRe.test(rawCandidate)
+    ) {
       continue;
     }
 
-    const canonical = localizeToCanonical(rawCandidate.trim(), sep);
-    const probe = cloneWorkbook(mission.initialWorkbook);
-    const sheet = probe.sheets.find((s) => s.name === targetSheetName);
-    if (!sheet) continue;
+    // Try both active sep and opposite sep in case an LLM leaked using ',' during ';' mode (or vice versa)
+    const canonicalCandidates = Array.from(
+      new Set([
+        localizeToCanonical(rawCandidate.trim(), sep),
+        localizeToCanonical(rawCandidate.trim(), sep === ";" ? "," : ";"),
+      ])
+    );
 
-    const originParsed = parseCellAddress(firstTarget);
-    sheet.cells[firstTarget] = { ...(sheet.cells[firstTarget] ?? {}), raw: canonical };
+    for (const canonical of canonicalCandidates) {
+      const anchorRange = mission.gradingRules.astChecks.requireAnchorInvarianceOnRange;
 
-    // Also autofill down targetCells if single-formula fill pattern applies
-    if (originParsed) {
-      for (const tc of mission.gradingRules.targetCells.slice(1)) {
-        const p = parseCellAddress(tc);
-        if (!p) continue;
-        sheet.cells[tc] = {
-          ...(sheet.cells[tc] ?? {}),
-          raw: shiftFormulaReferences(canonical, p.row - originParsed.row, p.col - originParsed.col),
-        };
+      if (anchorRange) {
+        // Autofill mission: check if autofilling candidate across the entire anchor range passes D1
+        const rangeCells = expandRange(anchorRange);
+        const originCell = rangeCells[0] ?? firstTarget;
+        const originParsed = parseCellAddress(originCell);
+        const probe = cloneWorkbook(mission.initialWorkbook);
+        const sheet = probe.sheets.find((s) => s.name === targetSheetName);
+        if (!sheet || !originParsed) continue;
+
+        sheet.cells[originCell] = { ...(sheet.cells[originCell] ?? {}), raw: canonical };
+        for (const rc of rangeCells.slice(1)) {
+          const p = parseCellAddress(rc);
+          if (!p) continue;
+          sheet.cells[rc] = {
+            ...(sheet.cells[rc] ?? {}),
+            raw: shiftFormulaReferences(
+              canonical,
+              p.row - originParsed.row,
+              p.col - originParsed.col
+            ),
+          };
+        }
+
+        const evalRes = evaluateWorkbook(probe, ",");
+        const checkedCells = rangeCells.filter((c) => c in mission.gradingRules.expectedValues);
+        if (
+          checkedCells.length > 0 &&
+          checkedCells.every((c) =>
+            valuesMatch(
+              evalRes.sheets[targetSheetName]?.cells[c]?.value ?? null,
+              mission.gradingRules.expectedValues[c]
+            )
+          )
+        ) {
+          return { safe: false, leakedFormula: rawCandidate };
+        }
+      } else {
+        // Independent target cells or single-origin Dynamic Array spill:
+        // Flag if candidate solves ANY target cell (or spills to match firstTarget)
+        for (const tc of mission.gradingRules.targetCells) {
+          const probe = cloneWorkbook(mission.initialWorkbook);
+          const sheet = probe.sheets.find((s) => s.name === targetSheetName);
+          if (!sheet) continue;
+          sheet.cells[tc] = { ...(sheet.cells[tc] ?? {}), raw: canonical };
+          const evalRes = evaluateWorkbook(probe, ",");
+          const checkVal = evalRes.sheets[targetSheetName]?.cells[tc]?.value ?? null;
+          const expectedVal = mission.gradingRules.expectedValues[tc];
+          if (valuesMatch(checkVal, expectedVal)) {
+            return { safe: false, leakedFormula: rawCandidate };
+          }
+        }
       }
-    }
-
-    const evalRes = evaluateWorkbook(probe, ",");
-    const checkVal = evalRes.sheets[targetSheetName]?.cells[firstTarget]?.value ?? null;
-    const expectedVal = mission.gradingRules.expectedValues[firstTarget];
-    if (valuesMatch(checkVal, expectedVal)) {
-      return { safe: false, leakedFormula: rawCandidate };
     }
   }
 

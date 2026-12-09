@@ -11,10 +11,12 @@ interface FormulaBarProps {
   inputRef: React.RefObject<HTMLInputElement | null>;
   activeCell: string;
   draftValue: string;
+  cursorPos?: number;
   isEditing: boolean;
   isErrorShake?: boolean;
   argSeparator: ArgSeparator;
   onChange: (next: string, cursor: number) => void;
+  onCursorChange?: (cursor: number) => void;
   onCommit: () => void;
   onCancel: () => void;
   onFocusEdit: () => void;
@@ -23,14 +25,63 @@ interface FormulaBarProps {
   inputMode?: "text" | "none";
 }
 
+/**
+ * Finds the innermost unclosed function call before `caret` even across nested completed calls,
+ * e.g. `=IF(SUM(A1:A3)>10, ` returns `{ fnName: "IF", activeArgIdx: 1 }`.
+ */
+function detectActiveFunctionCall(
+  formula: string,
+  caret: number,
+  argSeparator: ArgSeparator
+): { fnName: string; activeArgIdx: number } | null {
+  const before = formula.slice(0, caret);
+  const stack: Array<{ fnName: string | null; argIdx: number }> = [];
+  let inStr = false;
+
+  for (let i = 0; i < before.length; i++) {
+    const ch = before[i];
+    if (inStr) {
+      if (ch === '"') {
+        if (before[i + 1] === '"') {
+          i++;
+          continue;
+        }
+        inStr = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inStr = true;
+      continue;
+    }
+    if (ch === "(") {
+      const m = /([A-Za-z][A-Za-z0-9_.]*)$/.exec(before.slice(0, i));
+      stack.push({ fnName: m ? m[1].toUpperCase() : null, argIdx: 0 });
+    } else if (ch === ")") {
+      stack.pop();
+    } else if (ch === argSeparator && stack.length > 0) {
+      stack[stack.length - 1].argIdx++;
+    }
+  }
+
+  for (let i = stack.length - 1; i >= 0; i--) {
+    if (stack[i].fnName) {
+      return { fnName: stack[i].fnName!, activeArgIdx: stack[i].argIdx };
+    }
+  }
+  return null;
+}
+
 export function FormulaBar({
   inputRef,
   activeCell,
   draftValue,
+  cursorPos,
   isEditing,
   isErrorShake = false,
   argSeparator,
   onChange,
+  onCursorChange,
   onCommit,
   onCancel,
   onFocusEdit,
@@ -40,43 +91,46 @@ export function FormulaBar({
 }: FormulaBarProps) {
   const [nameBoxInput, setNameBoxInput] = useState<string | null>(null);
   const [selectedAutoIdx, setSelectedAutoIdx] = useState(0);
+  const caret = cursorPos ?? draftValue.length;
 
   // Detect active function prefix at caret for autocomplete (e.g. "=XL" -> XLOOKUP)
   const autocompleteSuggestions = useMemo(() => {
     if (!isEditing || !draftValue.startsWith("=")) return [];
-    const match = /([A-Za-z][A-Za-z0-9_.]*)$/.exec(draftValue);
+    const beforeCaret = draftValue.slice(0, caret);
+    const match = /([A-Za-z][A-Za-z0-9_.]*)$/.exec(beforeCaret);
     if (!match) return [];
     const prefix = match[1].toUpperCase();
     if (prefix.length < 1) return [];
     // Don't suggest if token looks like a cell reference like A1 or B12
     if (/^[A-Z]{1,2}[0-9]+$/.test(prefix)) return [];
     return PLAYBOOK_FUNCTIONS.filter((f) => f.name.startsWith(prefix)).slice(0, 6);
-  }, [draftValue, isEditing]);
+  }, [caret, draftValue, isEditing]);
 
-  // Detect currently open function call for live syntax tooltip (e.g. "=XLOOKUP(A2, ...")
+  // Detect currently open function call at caret (handles nested completed calls!)
   const activeCallHint = useMemo(() => {
     if (!isEditing || !draftValue.startsWith("=")) return null;
-    const openMatch = /([A-Za-z][A-Za-z0-9_.]*)\(([^()]*)$/.exec(draftValue);
-    if (!openMatch) return null;
-    const fnName = openMatch[1].toUpperCase();
-    const fnInfo = PLAYBOOK_FUNCTIONS.find((f) => f.name === fnName);
+    const detected = detectActiveFunctionCall(draftValue, caret, argSeparator);
+    if (!detected) return null;
+    const fnInfo = PLAYBOOK_FUNCTIONS.find((f) => f.name === detected.fnName);
     if (!fnInfo) return null;
-    const argsTyped = openMatch[2];
-    const sepRegex = argSeparator === ";" ? /;/g : /,/g;
-    const activeArgIdx = (argsTyped.match(sepRegex) ?? []).length;
     return {
       fn: fnInfo,
       signature: formatSyntaxSignature(fnInfo.syntaxCanonical, argSeparator),
-      activeArgIdx,
+      activeArgIdx: detected.activeArgIdx,
     };
-  }, [argSeparator, draftValue, isEditing]);
+  }, [argSeparator, caret, draftValue, isEditing]);
 
   const applyAutocomplete = (fnName: string) => {
-    const next = draftValue.replace(/([A-Za-z][A-Za-z0-9_.]*)$/, `${fnName}(`);
-    onChange(next, next.length);
+    const beforeCaret = draftValue.slice(0, caret);
+    const afterCaret = draftValue.slice(caret);
+    const replacedBefore = beforeCaret.replace(/([A-Za-z][A-Za-z0-9_.]*)$/, `${fnName}(`);
+    const next = replacedBefore + afterCaret;
+    const nextPos = replacedBefore.length;
+    onChange(next, nextPos);
     setSelectedAutoIdx(0);
     setTimeout(() => {
       inputRef.current?.focus();
+      inputRef.current?.setSelectionRange(nextPos, nextPos);
     }, 0);
   };
 
@@ -111,6 +165,7 @@ export function FormulaBar({
       <div className="flex shrink-0 items-center gap-1">
         <button
           type="button"
+          onMouseDown={(e) => e.preventDefault()}
           onClick={onCycleF4}
           title="Kunci Referensi $ (F4)"
           aria-label="Siklus kunci referensi absolut F4"
@@ -160,7 +215,19 @@ export function FormulaBar({
           autoComplete="off"
           aria-label={`Formula Bar untuk sel ${activeCell}`}
           value={draftValue}
-          onFocus={onFocusEdit}
+          onFocus={(e) => {
+            onFocusEdit();
+            onCursorChange?.(e.currentTarget.selectionStart ?? e.currentTarget.value.length);
+          }}
+          onSelect={(e) => {
+            onCursorChange?.(e.currentTarget.selectionStart ?? e.currentTarget.value.length);
+          }}
+          onClick={(e) => {
+            onCursorChange?.(e.currentTarget.selectionStart ?? e.currentTarget.value.length);
+          }}
+          onKeyUp={(e) => {
+            onCursorChange?.(e.currentTarget.selectionStart ?? e.currentTarget.value.length);
+          }}
           onChange={(e) => {
             onChange(e.target.value, e.target.selectionStart ?? e.target.value.length);
             setSelectedAutoIdx(0);

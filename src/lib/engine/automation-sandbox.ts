@@ -19,6 +19,7 @@ export interface OfficeScriptResult {
 }
 
 const MAX_OFFICE_SCRIPT_OPS = 50_000;
+const MAX_OFFICE_SCRIPT_LOOP_TICKS = 200_000;
 
 /**
  * Strips light TypeScript type annotations so learners can write realistic Office Scripts
@@ -32,19 +33,159 @@ function stripSimpleTsTypes(code: string): string {
 }
 
 /**
+ * Instruments JS loops (`while`, `for`, `do`) with a bounded `__barcellLoopTick()` guard
+ * and blocks prototype-chain sandbox escapes outside string literals/comments so even
+ * `while (true) {}` with zero range operations cannot hang execution.
+ */
+function instrumentOfficeScriptCode(jsCode: string): string {
+  const forbiddenTokens = new Set(["constructor", "__proto__", "importScripts", "eval", "Function"]);
+
+  const skipStringOrComment = (src: string, idx: number): number | null => {
+    const ch = src[idx];
+    const next = src[idx + 1];
+    if (ch === "/" && next === "/") {
+      let j = idx + 2;
+      while (j < src.length && src[j] !== "\n") j++;
+      return j;
+    }
+    if (ch === "/" && next === "*") {
+      let j = idx + 2;
+      while (j < src.length && !(src[j] === "*" && src[j + 1] === "/")) j++;
+      return Math.min(src.length, j + 2);
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      const quote = ch;
+      let j = idx + 1;
+      while (j < src.length) {
+        if (src[j] === "\\") {
+          j += 2;
+          continue;
+        }
+        if (src[j] === quote) return j + 1;
+        j++;
+      }
+      return src.length;
+    }
+    return null;
+  };
+
+  const findMatchingParen = (src: string, openIdx: number): number => {
+    let depth = 0;
+    let i = openIdx;
+    while (i < src.length) {
+      const skipped = skipStringOrComment(src, i);
+      if (skipped !== null) {
+        i = skipped;
+        continue;
+      }
+      if (src[i] === "(") depth++;
+      else if (src[i] === ")") {
+        depth--;
+        if (depth === 0) return i;
+      }
+      i++;
+    }
+    return -1;
+  };
+
+  let out = "";
+  let i = 0;
+  while (i < jsCode.length) {
+    const skipped = skipStringOrComment(jsCode, i);
+    if (skipped !== null) {
+      out += jsCode.slice(i, skipped);
+      i = skipped;
+      continue;
+    }
+
+    if (/[A-Za-z_$]/.test(jsCode[i])) {
+      let j = i + 1;
+      while (j < jsCode.length && /[A-Za-z0-9_$]/.test(jsCode[j])) j++;
+      const ident = jsCode.slice(i, j);
+      const prevCh = i > 0 ? jsCode[i - 1] : "";
+
+      if (forbiddenTokens.has(ident)) {
+        throw new Error(
+          `Akses keamanan ditolak: identifier '${ident}' tidak diizinkan di sandbox Office Scripts.`
+        );
+      }
+
+      if ((ident === "while" || ident === "for") && prevCh !== ".") {
+        let ws = j;
+        while (ws < jsCode.length && /\s/.test(jsCode[ws])) ws++;
+        if (jsCode[ws] === "(") {
+          const closeIdx = findMatchingParen(jsCode, ws);
+          if (closeIdx !== -1) {
+            const inner = jsCode.slice(ws + 1, closeIdx);
+            if (ident === "while") {
+              out += `while (__barcellLoopTick() && (${inner}))`;
+              i = closeIdx + 1;
+              continue;
+            }
+            // Split top-level ';' inside for(...) header
+            const semis: number[] = [];
+            let d = 0;
+            let k = 0;
+            while (k < inner.length) {
+              const sk = skipStringOrComment(inner, k);
+              if (sk !== null) {
+                k = sk;
+                continue;
+              }
+              if (inner[k] === "(" || inner[k] === "[" || inner[k] === "{") d++;
+              else if (inner[k] === ")" || inner[k] === "]" || inner[k] === "}") d--;
+              else if (d === 0 && inner[k] === ";") semis.push(k);
+              k++;
+            }
+            if (semis.length === 2) {
+              const init = inner.slice(0, semis[0]);
+              const cond = inner.slice(semis[0] + 1, semis[1]).trim();
+              const step = inner.slice(semis[1] + 1);
+              const guardedCond = cond ? `__barcellLoopTick() && (${cond})` : "__barcellLoopTick()";
+              out += `for (${init}; ${guardedCond}; ${step})`;
+              i = closeIdx + 1;
+              continue;
+            }
+            // for..of / for..in -> inject tick into body block if braced
+            let bodyWs = closeIdx + 1;
+            while (bodyWs < jsCode.length && /\s/.test(jsCode[bodyWs])) bodyWs++;
+            if (jsCode[bodyWs] === "{") {
+              out += `${jsCode.slice(i, bodyWs + 1)} __barcellLoopTick(); `;
+              i = bodyWs + 1;
+              continue;
+            }
+          }
+        }
+      }
+
+      out += ident;
+      i = j;
+      continue;
+    }
+
+    out += jsCode[i++];
+  }
+
+  return out;
+}
+
+/**
  * Executes a bounded Office Scripts subset against an isolated 2D grid proxy.
- * Strictly prohibits network/DOM globals and aborts above 50,000 range operations (PRD.md §12).
+ * Strictly prohibits network/DOM globals, guards pure-JS infinite loops, and aborts above
+ * 50,000 range operations (PRD.md §12).
  */
 export function runOfficeScriptSandbox(
   code: string,
   initialGrid: CellValue[][],
-  maxOps = MAX_OFFICE_SCRIPT_OPS
+  maxOps = MAX_OFFICE_SCRIPT_OPS,
+  maxLoopTicks = MAX_OFFICE_SCRIPT_LOOP_TICKS
 ): OfficeScriptResult {
   const grid: CellValue[][] = initialGrid.map((r) => [...r]);
   const styles: Record<string, { fillColor?: string; bold?: boolean }> = {};
   const mutations: ScriptMutation[] = [];
   const logs: string[] = [];
   let opsCount = 0;
+  let loopTicks = 0;
 
   const tickOp = () => {
     opsCount++;
@@ -53,6 +194,16 @@ export function runOfficeScriptSandbox(
         `Batas keamanan terlampaui: lebih dari ${maxOps.toLocaleString("id-ID")} operasi range (kemungkinan infinite loop).`
       );
     }
+  };
+
+  const tickLoop = () => {
+    loopTicks++;
+    if (loopTicks > maxLoopTicks) {
+      throw new Error(
+        `Batas keamanan terlampaui: lebih dari ${maxLoopTicks.toLocaleString("id-ID")} iterasi loop (kemungkinan infinite loop).`
+      );
+    }
+    return true;
   };
 
   const ensureBounds = (r: number, c: number) => {
@@ -195,7 +346,7 @@ export function runOfficeScriptSandbox(
   };
 
   try {
-    const jsCode = stripSimpleTsTypes(code);
+    const jsCode = instrumentOfficeScriptCode(stripSimpleTsTypes(code));
     // Shadow dangerous globals explicitly
     const wrapped = `
       "use strict";
@@ -205,6 +356,7 @@ export function runOfficeScriptSandbox(
     const fn = new Function(
       "workbook",
       "console",
+      "__barcellLoopTick",
       "fetch",
       "XMLHttpRequest",
       "WebSocket",
@@ -212,11 +364,14 @@ export function runOfficeScriptSandbox(
       "document",
       "globalThis",
       "process",
+      "self",
       wrapped
     );
     fn(
       workbookProxy,
       safeConsole,
+      tickLoop,
+      undefined,
       undefined,
       undefined,
       undefined,
@@ -238,6 +393,270 @@ export function runOfficeScriptSandbox(
       error: err instanceof Error ? err.message : "Gagal menjalankan Office Script",
     };
   }
+}
+
+/**
+ * Executes Office Scripts inside an isolated browser Web Worker with a hard wall-clock
+ * watchdog (`timeoutMs`, default 3000ms) calling `worker.terminate()` on runaway scripts.
+ * Gracefully falls back to bounded synchronous `runOfficeScriptSandbox` when `Worker` is unavailable.
+ */
+export function runOfficeScriptInWorker(
+  code: string,
+  initialGrid: CellValue[][],
+  timeoutMs = 3000
+): Promise<OfficeScriptResult> {
+  if (
+    typeof Worker === "undefined" ||
+    typeof Blob === "undefined" ||
+    typeof URL === "undefined" ||
+    typeof URL.createObjectURL !== "function"
+  ) {
+    return Promise.resolve(runOfficeScriptSandbox(code, initialGrid));
+  }
+
+  let instrumented: string;
+  try {
+    instrumented = instrumentOfficeScriptCode(stripSimpleTsTypes(code));
+  } catch (err) {
+    return Promise.resolve({
+      ok: false,
+      grid: initialGrid.map((r) => [...r]),
+      styles: {},
+      mutations: [],
+      logs: [],
+      opsCount: 0,
+      error: err instanceof Error ? err.message : "Gagal memvalidasi Office Script",
+    });
+  }
+
+  const workerSource = `
+    self.onmessage = function(evt) {
+      const { jsCode, initialGrid, maxOps, maxLoopTicks } = evt.data;
+      const grid = initialGrid.map((r) => r.slice());
+      const styles = {};
+      const mutations = [];
+      const logs = [];
+      let opsCount = 0;
+      let loopTicks = 0;
+
+      function colLabelToIndex(label) {
+        const up = label.toUpperCase();
+        let idx = 0;
+        for (let i = 0; i < up.length; i++) idx = idx * 26 + (up.charCodeAt(i) - 64);
+        return idx - 1;
+      }
+      function colIndexToLabel(index) {
+        let n = Math.max(0, index) + 1;
+        let out = "";
+        while (n > 0) {
+          const rem = (n - 1) % 26;
+          out = String.fromCharCode(65 + rem) + out;
+          n = Math.floor((n - 1) / 26);
+        }
+        return out;
+      }
+      function formatAddr(col, row) {
+        return colIndexToLabel(col) + String(Math.max(0, row) + 1);
+      }
+      function parseCell(raw) {
+        const m = /^\\$?([A-Za-z]{1,3})\\$?([1-9][0-9]*)$/.exec(String(raw).trim());
+        if (!m) return null;
+        return { col: colLabelToIndex(m[1]), row: parseInt(m[2], 10) - 1 };
+      }
+      function parseRange(raw) {
+        const parts = String(raw).trim().split(":");
+        const s = parseCell(parts[0]);
+        const e = parts.length === 2 ? parseCell(parts[1]) : s;
+        if (!s || !e) return null;
+        return { start: s, end: e };
+      }
+      function tickOp() {
+        opsCount++;
+        if (opsCount > maxOps) {
+          throw new Error("Batas keamanan terlampaui: lebih dari " + maxOps + " operasi range.");
+        }
+      }
+      function tickLoop() {
+        loopTicks++;
+        if (loopTicks > maxLoopTicks) {
+          throw new Error("Batas keamanan terlampaui: lebih dari " + maxLoopTicks + " iterasi loop (kemungkinan infinite loop).");
+        }
+        return true;
+      }
+      function ensureBounds(r, c) {
+        while (grid.length <= r) grid.push([]);
+        while (grid[r].length <= c) grid[r].push(null);
+      }
+      function makeRangeProxy(r1, c1, r2, c2) {
+        const minR = Math.min(r1, r2), maxR = Math.max(r1, r2);
+        const minC = Math.min(c1, c2), maxC = Math.max(c1, c2);
+        return {
+          getValues() {
+            tickOp();
+            const out = [];
+            for (let r = minR; r <= maxR; r++) {
+              const row = [];
+              for (let c = minC; c <= maxC; c++) row.push(grid[r]?.[c] ?? null);
+              out.push(row);
+            }
+            return out;
+          },
+          getValue() { tickOp(); return grid[minR]?.[minC] ?? null; },
+          setValues(values) {
+            for (let dr = 0; dr < values.length; dr++) {
+              for (let dc = 0; dc < (values[dr]?.length ?? 0); dc++) {
+                tickOp();
+                const tr = minR + dr, tc = minC + dc;
+                ensureBounds(tr, tc);
+                grid[tr][tc] = values[dr][dc];
+                mutations.push({ address: formatAddr(tc, tr), value: values[dr][dc] });
+              }
+            }
+          },
+          setValue(val) {
+            for (let r = minR; r <= maxR; r++) {
+              for (let c = minC; c <= maxC; c++) {
+                tickOp();
+                ensureBounds(r, c);
+                grid[r][c] = val;
+                mutations.push({ address: formatAddr(c, r), value: val });
+              }
+            }
+          },
+          getFormat() {
+            return {
+              getFill() {
+                return {
+                  setColor(color) {
+                    for (let r = minR; r <= maxR; r++) {
+                      for (let c = minC; c <= maxC; c++) {
+                        tickOp();
+                        const addr = formatAddr(c, r);
+                        styles[addr] = Object.assign({}, styles[addr] || {}, { fillColor: color });
+                        mutations.push({ address: addr, value: grid[r]?.[c] ?? null, fillColor: color });
+                      }
+                    }
+                  }
+                };
+              },
+              getFont() {
+                return {
+                  setBold(bold) {
+                    for (let r = minR; r <= maxR; r++) {
+                      for (let c = minC; c <= maxC; c++) {
+                        tickOp();
+                        const addr = formatAddr(c, r);
+                        styles[addr] = Object.assign({}, styles[addr] || {}, { bold: Boolean(bold) });
+                        mutations.push({ address: addr, value: grid[r]?.[c] ?? null, bold: Boolean(bold) });
+                      }
+                    }
+                  }
+                };
+              }
+            };
+          },
+          getRowCount() { return maxR - minR + 1; },
+          getColumnCount() { return maxC - minC + 1; }
+        };
+      }
+      const wsProxy = {
+        getRange(addr) {
+          tickOp();
+          const p = parseRange(addr);
+          if (!p) throw new Error("Alamat range tidak valid: " + addr);
+          return makeRangeProxy(p.start.row, p.start.col, p.end.row, p.end.col);
+        },
+        getCell(r, c) { tickOp(); return makeRangeProxy(r, c, r, c); },
+        getUsedRange() {
+          tickOp();
+          const rows = Math.max(1, grid.length);
+          const cols = Math.max(1, ...grid.map((r) => r.length));
+          return makeRangeProxy(0, 0, rows - 1, cols - 1);
+        }
+      };
+      const wbProxy = { getActiveWorksheet() { tickOp(); return wsProxy; } };
+      const safeConsole = {
+        log() {
+          const arr = Array.prototype.slice.call(arguments);
+          logs.push(arr.map((a) => (typeof a === "object" ? JSON.stringify(a) : String(a))).join(" "));
+        }
+      };
+      try {
+        const fn = new Function(
+          "workbook", "console", "__barcellLoopTick",
+          "fetch", "XMLHttpRequest", "WebSocket", "self", "globalThis", "postMessage", "importScripts",
+          '"use strict";\\n' + jsCode + '\\nif (typeof main === "function") { main(workbook); }'
+        );
+        fn(wbProxy, safeConsole, tickLoop, undefined, undefined, undefined, undefined, undefined, undefined, undefined);
+        self.postMessage({ ok: true, grid, styles, mutations, logs, opsCount });
+      } catch (err) {
+        self.postMessage({
+          ok: false, grid, styles, mutations, logs, opsCount,
+          error: err && err.message ? String(err.message) : "Gagal menjalankan Office Script"
+        });
+      }
+    };
+  `;
+
+  return new Promise<OfficeScriptResult>((resolve) => {
+    const blob = new Blob([workerSource], { type: "application/javascript" });
+    const url = URL.createObjectURL(blob);
+    const worker = new Worker(url);
+    let settled = false;
+
+    const cleanup = () => {
+      URL.revokeObjectURL(url);
+    };
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      worker.terminate();
+      cleanup();
+      resolve({
+        ok: false,
+        grid: initialGrid.map((r) => [...r]),
+        styles: {},
+        mutations: [],
+        logs: [],
+        opsCount: 0,
+        error: `Batas waktu Web Worker (${timeoutMs} ms) terlampaui — eksekusi dihentikan otomatis agar tab tetap responsif.`,
+      });
+    }, timeoutMs);
+
+    worker.onmessage = (e: MessageEvent<OfficeScriptResult>) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      worker.terminate();
+      cleanup();
+      resolve(e.data);
+    };
+
+    worker.onerror = (e: ErrorEvent) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      worker.terminate();
+      cleanup();
+      resolve({
+        ok: false,
+        grid: initialGrid.map((r) => [...r]),
+        styles: {},
+        mutations: [],
+        logs: [],
+        opsCount: 0,
+        error: e.message || "Error eksekusi Web Worker Office Scripts",
+      });
+    };
+
+    worker.postMessage({
+      jsCode: instrumented,
+      initialGrid,
+      maxOps: MAX_OFFICE_SCRIPT_OPS,
+      maxLoopTicks: MAX_OFFICE_SCRIPT_LOOP_TICKS,
+    });
+  });
 }
 
 // =========================================================================
@@ -264,78 +683,308 @@ export interface GuidedVbaResult {
 
 const MAX_VBA_ITERATIONS = 100_000;
 
-function evalVbaExpr(
+/**
+ * Strips VBA comments (`'...`) without truncating apostrophes inside quoted string literals.
+ */
+function stripVbaComment(rawLine: string): string {
+  let inStr = false;
+  for (let i = 0; i < rawLine.length; i++) {
+    const ch = rawLine[i];
+    if (inStr) {
+      if (ch === '"') {
+        if (rawLine[i + 1] === '"') {
+          i++;
+          continue;
+        }
+        inStr = false;
+      }
+    } else if (ch === '"') {
+      inStr = true;
+    } else if (ch === "'") {
+      return rawLine.slice(0, i).trim();
+    }
+  }
+  return rawLine.trim();
+}
+
+type VbaToken =
+  | { kind: "NUM"; val: number }
+  | { kind: "STR"; val: string }
+  | { kind: "IDENT"; val: string }
+  | { kind: "OP"; val: string }
+  | { kind: "LPAREN" }
+  | { kind: "RPAREN" }
+  | { kind: "COMMA" }
+  | { kind: "DOT" }
+  | { kind: "EOF" };
+
+function tokenizeVbaExpr(expr: string): VbaToken[] {
+  const tokens: VbaToken[] = [];
+  let i = 0;
+  while (i < expr.length) {
+    const ch = expr[i];
+    if (/\s/.test(ch)) {
+      i++;
+      continue;
+    }
+    if (ch === '"') {
+      i++;
+      let s = "";
+      while (i < expr.length) {
+        if (expr[i] === '"') {
+          if (expr[i + 1] === '"') {
+            s += '"';
+            i += 2;
+            continue;
+          }
+          i++;
+          break;
+        }
+        s += expr[i++];
+      }
+      tokens.push({ kind: "STR", val: s });
+      continue;
+    }
+    if (/[0-9]/.test(ch) || (ch === "." && /[0-9]/.test(expr[i + 1] ?? ""))) {
+      const m = /^(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)/.exec(expr.slice(i));
+      if (m) {
+        tokens.push({ kind: "NUM", val: Number(m[0]) });
+        i += m[0].length;
+        continue;
+      }
+    }
+    const two = expr.slice(i, i + 2);
+    if (two === ">=" || two === "<=" || two === "<>") {
+      tokens.push({ kind: "OP", val: two });
+      i += 2;
+      continue;
+    }
+    if ("+-*/&=<>" .includes(ch)) {
+      tokens.push({ kind: "OP", val: ch });
+      i++;
+      continue;
+    }
+    if (ch === "(") {
+      tokens.push({ kind: "LPAREN" });
+      i++;
+      continue;
+    }
+    if (ch === ")") {
+      tokens.push({ kind: "RPAREN" });
+      i++;
+      continue;
+    }
+    if (ch === ",") {
+      tokens.push({ kind: "COMMA" });
+      i++;
+      continue;
+    }
+    if (ch === ".") {
+      tokens.push({ kind: "DOT" });
+      i++;
+      continue;
+    }
+    if (/[A-Za-z_]/.test(ch)) {
+      let j = i + 1;
+      while (j < expr.length && /[A-Za-z0-9_]/.test(expr[j])) j++;
+      tokens.push({ kind: "IDENT", val: expr.slice(i, j) });
+      i = j;
+      continue;
+    }
+    i++;
+  }
+  tokens.push({ kind: "EOF" });
+  return tokens;
+}
+
+/**
+ * Quote-aware recursive-descent VBA expression evaluator supporting:
+ * strings with operators/quotes, `&` concatenation, parentheses, unary `+/-`,
+ * proper arithmetic precedence (`* /` before `+ -`), comparisons, `And`/`Or`/`Not`,
+ * `Cells(r, c).Value`, `Range("A1").Value`, `True`/`False`, and local variables.
+ */
+export function evalVbaExpr(
   expr: string,
   locals: Record<string, string | number | boolean>,
   grid: CellValue[][]
 ): string | number | boolean {
-  const trimmed = expr.trim();
+  const tokens = tokenizeVbaExpr(expr.trim());
+  let pos = 0;
 
-  // String literal
-  if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
-    return trimmed.slice(1, -1);
-  }
+  const peek = (): VbaToken => tokens[pos] ?? { kind: "EOF" };
+  const next = (): VbaToken => tokens[pos++] ?? { kind: "EOF" };
 
-  // Concatenation with &
-  if (trimmed.includes("&")) {
-    const parts = trimmed.split("&").map((p) => String(evalVbaExpr(p, locals, grid)));
-    return parts.join("");
-  }
-
-  // Cells(r, c).Value
-  const cellsMatch = /^Cells\(\s*([^,]+)\s*,\s*([^)]+)\s*\)(?:\.Value)?$/i.exec(trimmed);
-  if (cellsMatch) {
-    const r = Number(evalVbaExpr(cellsMatch[1], locals, grid)) - 1;
-    const c = Number(evalVbaExpr(cellsMatch[2], locals, grid)) - 1;
-    const val = grid[r]?.[c] ?? 0;
-    return val === null ? 0 : val;
-  }
-
-  // Range("A1").Value
-  const rangeMatch = /^Range\(\s*"([A-Za-z]+[0-9]+)"\s*\)(?:\.Value)?$/i.exec(trimmed);
-  if (rangeMatch) {
-    const p = parseRangeRef(rangeMatch[1]);
-    if (!p) return 0;
-    const val = grid[p.start.row]?.[p.start.col] ?? 0;
-    return val === null ? 0 : val;
-  }
-
-  // Binary comparison
-  for (const op of [">=", "<=", "<>", ">", "<", "="] as const) {
-    const idx = trimmed.indexOf(op);
-    if (idx > 0) {
-      const l = evalVbaExpr(trimmed.slice(0, idx), locals, grid);
-      const r = evalVbaExpr(trimmed.slice(idx + op.length), locals, grid);
-      if (op === ">=") return Number(l) >= Number(r);
-      if (op === "<=") return Number(l) <= Number(r);
-      if (op === "<>") return l != r;
-      if (op === ">") return Number(l) > Number(r);
-      if (op === "<") return Number(l) < Number(r);
-      if (op === "=") return l == r;
+  const parseOr = (): string | number | boolean => {
+    let left = parseAnd();
+    while (peek().kind === "IDENT" && (peek() as { kind: "IDENT"; val: string }).val.toLowerCase() === "or") {
+      next();
+      const right = parseAnd();
+      left = Boolean(left) || Boolean(right);
     }
-  }
+    return left;
+  };
 
-  // Simple arithmetic (+, -, *, /)
-  for (const op of ["+", "-", "*", "/"] as const) {
-    // Split on rightmost + or - outside parentheses
-    let depth = 0;
-    for (let i = trimmed.length - 1; i > 0; i--) {
-      if (trimmed[i] === ")") depth++;
-      else if (trimmed[i] === "(") depth--;
-      else if (depth === 0 && trimmed[i] === op) {
-        const l = Number(evalVbaExpr(trimmed.slice(0, i), locals, grid));
-        const r = Number(evalVbaExpr(trimmed.slice(i + 1), locals, grid));
-        if (op === "+") return l + r;
-        if (op === "-") return l - r;
-        if (op === "*") return l * r;
-        if (op === "/") return r === 0 ? 0 : l / r;
+  const parseAnd = (): string | number | boolean => {
+    let left = parseNot();
+    while (peek().kind === "IDENT" && (peek() as { kind: "IDENT"; val: string }).val.toLowerCase() === "and") {
+      next();
+      const right = parseNot();
+      left = Boolean(left) && Boolean(right);
+    }
+    return left;
+  };
+
+  const parseNot = (): string | number | boolean => {
+    if (peek().kind === "IDENT" && (peek() as { kind: "IDENT"; val: string }).val.toLowerCase() === "not") {
+      next();
+      return !Boolean(parseNot());
+    }
+    return parseComparison();
+  };
+
+  const parseComparison = (): string | number | boolean => {
+    let left = parseConcat();
+    while (
+      peek().kind === "OP" &&
+      [">=", "<=", "<>", ">", "<", "="].includes((peek() as { kind: "OP"; val: string }).val)
+    ) {
+      const op = (next() as { kind: "OP"; val: string }).val;
+      const right = parseConcat();
+      if (op === ">=") left = Number(left) >= Number(right);
+      else if (op === "<=") left = Number(left) <= Number(right);
+      else if (op === ">") left = Number(left) > Number(right);
+      else if (op === "<") left = Number(left) < Number(right);
+      else if (op === "<>") {
+        left =
+          typeof left === "string" && typeof right === "string"
+            ? left.toLowerCase() !== right.toLowerCase()
+            : left != right;
+      } else if (op === "=") {
+        left =
+          typeof left === "string" && typeof right === "string"
+            ? left.toLowerCase() === right.toLowerCase()
+            : left == right;
       }
     }
-  }
+    return left;
+  };
 
-  if (/^-?[0-9]+(?:\.[0-9]+)?$/.test(trimmed)) return Number(trimmed);
-  if (trimmed.toLowerCase() in locals) return locals[trimmed.toLowerCase()];
-  return trimmed;
+  const parseConcat = (): string | number | boolean => {
+    let left = parseAdditive();
+    while (peek().kind === "OP" && (peek() as { kind: "OP"; val: string }).val === "&") {
+      next();
+      const right = parseAdditive();
+      left = `${String(left)}${String(right)}`;
+    }
+    return left;
+  };
+
+  const parseAdditive = (): string | number | boolean => {
+    let left = parseMultiplicative();
+    while (
+      peek().kind === "OP" &&
+      ((peek() as { kind: "OP"; val: string }).val === "+" ||
+        (peek() as { kind: "OP"; val: string }).val === "-")
+    ) {
+      const op = (next() as { kind: "OP"; val: string }).val;
+      const right = parseMultiplicative();
+      left = op === "+" ? Number(left) + Number(right) : Number(left) - Number(right);
+    }
+    return left;
+  };
+
+  const parseMultiplicative = (): string | number | boolean => {
+    let left = parseUnary();
+    while (
+      peek().kind === "OP" &&
+      ((peek() as { kind: "OP"; val: string }).val === "*" ||
+        (peek() as { kind: "OP"; val: string }).val === "/")
+    ) {
+      const op = (next() as { kind: "OP"; val: string }).val;
+      const right = parseUnary();
+      left =
+        op === "*"
+          ? Number(left) * Number(right)
+          : Number(right) === 0
+            ? 0
+            : Number(left) / Number(right);
+    }
+    return left;
+  };
+
+  const parseUnary = (): string | number | boolean => {
+    if (
+      peek().kind === "OP" &&
+      ((peek() as { kind: "OP"; val: string }).val === "+" ||
+        (peek() as { kind: "OP"; val: string }).val === "-")
+    ) {
+      const op = (next() as { kind: "OP"; val: string }).val;
+      const operand = parseUnary();
+      return op === "-" ? -Number(operand) : +Number(operand);
+    }
+    return parsePrimary();
+  };
+
+  const consumeOptionalDotValue = () => {
+    if (peek().kind === "DOT") {
+      next();
+      if (peek().kind === "IDENT") next();
+    }
+  };
+
+  const parsePrimary = (): string | number | boolean => {
+    const tok = peek();
+    if (tok.kind === "NUM") {
+      next();
+      return tok.val;
+    }
+    if (tok.kind === "STR") {
+      next();
+      return tok.val;
+    }
+    if (tok.kind === "LPAREN") {
+      next();
+      const val = parseOr();
+      if (peek().kind === "RPAREN") next();
+      return val;
+    }
+    if (tok.kind === "IDENT") {
+      next();
+      const lower = tok.val.toLowerCase();
+      if (lower === "true") return true;
+      if (lower === "false") return false;
+
+      // Cells(r, c)[.Value]
+      if (lower === "cells" && peek().kind === "LPAREN") {
+        next();
+        const rVal = Number(parseOr()) - 1;
+        if (peek().kind === "COMMA") next();
+        const cVal = Number(parseOr()) - 1;
+        if (peek().kind === "RPAREN") next();
+        consumeOptionalDotValue();
+        const cellVal = grid[rVal]?.[cVal] ?? 0;
+        return cellVal === null ? 0 : cellVal;
+      }
+
+      // Range("A1")[.Value]
+      if (lower === "range" && peek().kind === "LPAREN") {
+        next();
+        const addrArg = String(parseOr());
+        if (peek().kind === "RPAREN") next();
+        consumeOptionalDotValue();
+        const p = parseRangeRef(addrArg);
+        if (!p) return 0;
+        const cellVal = grid[p.start.row]?.[p.start.col] ?? 0;
+        return cellVal === null ? 0 : cellVal;
+      }
+
+      if (lower in locals) return locals[lower];
+      return tok.val;
+    }
+    return 0;
+  };
+
+  return parseOr();
 }
 
 /**
@@ -378,7 +1027,7 @@ export function runGuidedVbaTrace(
       }
 
       const rawLine = lines[pc];
-      const line = rawLine.replace(/'.*$/, "").trim();
+      const line = stripVbaComment(rawLine);
       const lineNumber = pc + 1;
 
       if (!line || /^Sub\s+/i.test(line) || /^End\s+Sub$/i.test(line)) {
@@ -447,7 +1096,7 @@ export function runGuidedVbaTrace(
           let depth = 0;
           pc++;
           while (pc < lines.length) {
-            const t = lines[pc].replace(/'.*$/, "").trim();
+            const t = stripVbaComment(lines[pc]);
             if (/^If\s+.+\s+Then$/i.test(t)) depth++;
             else if (/^End\s+If$/i.test(t)) {
               if (depth === 0) {
@@ -470,7 +1119,7 @@ export function runGuidedVbaTrace(
         let depth = 0;
         pc++;
         while (pc < lines.length) {
-          const t = lines[pc].replace(/'.*$/, "").trim();
+          const t = stripVbaComment(lines[pc]);
           if (/^If\s+.+\s+Then$/i.test(t)) depth++;
           else if (/^End\s+If$/i.test(t)) {
             if (depth === 0) {

@@ -128,7 +128,7 @@ describe("Layer-1 5-Dimension AST Differential Grader", () => {
     expect(res.dimensions.d5Efficiency).toBe(false);
   });
 
-  it("anti-spoiler validator blocks leaked D1-passing formulas but allows Stage-3 placeholders", () => {
+  it("anti-spoiler validator blocks leaked D1-passing formulas including <, trailing prose parens, and parenthesized math", () => {
     const leaked = validateAntiSpoilerHint(
       sampleCommissionMission,
       "Coba ketik langsung =B2*$F$1 di sel C2.",
@@ -136,9 +136,33 @@ describe("Layer-1 5-Dimension AST Differential Grader", () => {
     );
     expect(leaked.safe).toBe(false);
 
+    // Comparison operator '<' must NOT be misclassified as a placeholder!
+    const leakedWithLessThan = validateAntiSpoilerHint(
+      sampleCommissionMission,
+      'Coba pakai =IF(B2<5000000, B2*$F$1, 0) di C2.',
+      ","
+    );
+    expect(leakedWithLessThan.safe).toBe(false);
+
+    // Trailing prose parentheses on the same line must NOT break formula extraction!
+    const leakedWithTrailingProseParens = validateAntiSpoilerHint(
+      sampleCommissionMission,
+      "Gunakan =SUM(B2*$F$1) (untuk menghitung komisi baris pertama).",
+      ","
+    );
+    expect(leakedWithTrailingProseParens.safe).toBe(false);
+
+    // Parenthesized arithmetic expression & cross-separator leak
+    const leakedParenthesized = validateAntiSpoilerHint(
+      sampleCommissionMission,
+      "Ketik =(B2+0)*$F$1 sekarang juga.",
+      ";"
+    );
+    expect(leakedParenthesized.safe).toBe(false);
+
     const safePlaceholder = validateAntiSpoilerHint(
       sampleCommissionMission,
-      "Gunakan pola =❬sel_omzet❭*$❬sel_tarif❭ lalu tekan F4.",
+      "Gunakan pola =❬sel_omzet❭*$❬sel_tarif❭ atau =IF(<kondisi>, 1, 0) lalu tekan F4.",
       ";"
     );
     expect(safePlaceholder.safe).toBe(true);

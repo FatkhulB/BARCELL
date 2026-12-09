@@ -19,7 +19,7 @@ import {
 } from "@/data/bootcamp-labs";
 import {
   runGuidedVbaTrace,
-  runOfficeScriptSandbox,
+  runOfficeScriptInWorker,
   type GuidedVbaResult,
   type OfficeScriptResult,
 } from "@/lib/engine/automation-sandbox";
@@ -38,6 +38,7 @@ export default function AutomationLabPage() {
   // Office Scripts state
   const [tsCode, setTsCode] = useState(OFFICE_SCRIPT_STARTER);
   const [tsRes, setTsRes] = useState<OfficeScriptResult | null>(null);
+  const [tsRunning, setTsRunning] = useState(false);
 
   // Guided VBA state
   const [vbaCode, setVbaCode] = useState(GUIDED_VBA_STARTER);
@@ -71,14 +72,19 @@ export default function AutomationLabPage() {
     [kprPrincipal]
   );
 
-  const runTs = () => {
-    const res = runOfficeScriptSandbox(tsCode, OFFICE_SCRIPT_GRID);
-    setTsRes(res);
-    if (res.ok) {
-      recordLabCompletion("automation-office-scripts", "automation", 25);
-      playTactileSound("step_pass", preferences.audioEnabled);
-    } else {
-      playTactileSound("error", preferences.audioEnabled);
+  const runTs = async () => {
+    setTsRunning(true);
+    try {
+      const res = await runOfficeScriptInWorker(tsCode, OFFICE_SCRIPT_GRID, 3000);
+      setTsRes(res);
+      if (res.ok) {
+        recordLabCompletion("automation-office-scripts", "automation", 25);
+        playTactileSound("step_pass", preferences.audioEnabled);
+      } else {
+        playTactileSound("error", preferences.audioEnabled);
+      }
+    } finally {
+      setTsRunning(false);
     }
   };
 
@@ -145,15 +151,16 @@ export default function AutomationLabPage() {
           <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-4 lg:col-span-6">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-bold text-[var(--color-foreground)]">
-                Editor Office Scripts (TypeScript · Cap 50.000 ops)
+                Editor Office Scripts (Web Worker · Cap 3 dtk / 50.000 ops)
               </span>
               <button
                 type="button"
+                disabled={tsRunning}
                 onClick={runTs}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3.5 py-1.5 text-xs font-bold text-[var(--color-on-primary)]"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3.5 py-1.5 text-xs font-bold text-[var(--color-on-primary)] disabled:opacity-50"
               >
                 <Play className="h-3.5 w-3.5 fill-current" />
-                <span>Jalankan Skrip</span>
+                <span>{tsRunning ? "Menjalankan..." : "Jalankan Skrip"}</span>
               </button>
             </div>
             <textarea

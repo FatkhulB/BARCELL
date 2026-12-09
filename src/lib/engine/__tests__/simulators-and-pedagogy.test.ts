@@ -6,7 +6,12 @@ import {
   type PowerQueryStep,
   type PowerQueryTable,
 } from "../power-query-engine";
-import { runGuidedVbaTrace, runOfficeScriptSandbox } from "../automation-sandbox";
+import {
+  evalVbaExpr,
+  runGuidedVbaTrace,
+  runOfficeScriptInWorker,
+  runOfficeScriptSandbox,
+} from "../automation-sandbox";
 import { buildSensitivityTable, calcMonthlyPmt, solveGoalSeek } from "../whatif-engine";
 import { scheduleFsrsReview } from "../fsrs-lite";
 import { computeLevelInfo, computeStreaksFromActivity } from "../skill-radar";
@@ -48,6 +53,34 @@ describe("Pivot Table Studio Engine", () => {
     expect(pctRes.matrix[0][0]).toBeCloseTo(0.6, 5); // Bandung 150k / 250k
     expect(pctRes.matrix[1][0]).toBeCloseTo(0.4, 5); // Jakarta 100k / 250k
   });
+
+  it("computes true row/column/grand aggregates for avg, min, max, and distinct_count (not sum of cells)", () => {
+    const weighted = [
+      { Cabang: "Jakarta", Kuartal: "Q1", Qty: 10 },
+      { Cabang: "Jakarta", Kuartal: "Q1", Qty: 20 },
+      { Cabang: "Jakarta", Kuartal: "Q2", Qty: 60 },
+      { Cabang: "Bandung", Kuartal: "Q1", Qty: 40 },
+    ];
+    const avgRes = computePivotTable(weighted, {
+      rows: ["Cabang"],
+      columns: ["Kuartal"],
+      values: [{ field: "Qty", agg: "avg", showAs: "normal" }],
+      filters: {},
+    });
+    // Jakarta has [10, 20, 60] => true row avg = 30 (NOT cell avg 15 + 60 = 75!)
+    // Grand avg of [10, 20, 60, 40] = 32.5
+    expect(avgRes.rowTotals[1]).toBeCloseTo(30, 5);
+    expect(avgRes.grandTotal).toBeCloseTo(32.5, 5);
+
+    const maxRes = computePivotTable(weighted, {
+      rows: ["Cabang"],
+      columns: ["Kuartal"],
+      values: [{ field: "Qty", agg: "max", showAs: "normal" }],
+      filters: {},
+    });
+    expect(maxRes.rowTotals[1]).toBe(60);
+    expect(maxRes.grandTotal).toBe(60);
+  });
 });
 
 describe("Visual Power Query ETL Engine", () => {
@@ -81,8 +114,21 @@ describe("Visual Power Query ETL Engine", () => {
     expect(finalTable.rows[0].Omzet).toBe(150000);
 
     const mCode = generatePowerQueryMCode("POS_Raw", steps);
+    expect(mCode).toContain('Source = Excel.CurrentWorkbook(){[Name="POS_Raw"]}[Content],');
     expect(mCode).toContain("Table.PromoteHeaders");
     expect(mCode).toContain("Table.FillDown");
+
+    // Verify filter_rows generates distinct M-Code predicates per operator
+    const filterM = generatePowerQueryMCode("Sales", [
+      { id: "f1", type: "filter_rows", column: "Cabang", operator: "equals", value: "Jakarta" },
+      { id: "f2", type: "filter_rows", column: "Omzet", operator: "gt", value: 100000 },
+    ]);
+    expect(filterM).toContain('each [Cabang] = "Jakarta"');
+    expect(filterM).toContain("each [Omzet] > 100000");
+
+    // Zero steps should NOT have trailing comma on Source
+    const emptyM = generatePowerQueryMCode("POS_Raw", []);
+    expect(emptyM).not.toContain("[Content],");
   });
 });
 
@@ -118,23 +164,62 @@ describe("Automation Sandbox (Office Scripts & Guided VBA)", () => {
     );
     expect(infinite.ok).toBe(false);
     expect(infinite.error).toContain("Batas keamanan");
+
+    // Pure JS infinite loop WITHOUT any range operations must also terminate safely!
+    const pureWhileLoop = runOfficeScriptSandbox(
+      `function main(workbook) { while (true) {} }`,
+      [[0]],
+      50000,
+      1000
+    );
+    expect(pureWhileLoop.ok).toBe(false);
+    expect(pureWhileLoop.error).toContain("iterasi loop");
+
+    const pureForLoop = runOfficeScriptSandbox(
+      `function main(workbook) { for (;;) {} }`,
+      [[0]],
+      50000,
+      1000
+    );
+    expect(pureForLoop.ok).toBe(false);
+    expect(pureForLoop.error).toContain("iterasi loop");
+
+    // Prototype constructor sandbox escape must be blocked
+    const escapeAttempt = runOfficeScriptSandbox(
+      `function main() { const f = ({}).constructor.constructor("return 1"); f(); }`,
+      [[0]]
+    );
+    expect(escapeAttempt.ok).toBe(false);
+    expect(escapeAttempt.error).toContain("Akses keamanan ditolak");
   });
 
-  it("interprets Guided VBA with step-by-step trace and iteration cap", () => {
+  it("runs Office Scripts via runOfficeScriptInWorker cleanly (with fallback in Node)", async () => {
+    const res = await runOfficeScriptInWorker(
+      `function main(workbook: ExcelScript.Workbook) {
+        workbook.getActiveWorksheet().getRange("A1").setValue(999);
+      }`,
+      [[0]],
+      1500
+    );
+    expect(res.ok).toBe(true);
+    expect(res.grid[0][0]).toBe(999);
+  });
+
+  it("interprets Guided VBA with step-by-step trace, quotes with operators, parens, apostrophes, and And/Or", () => {
     const vba = `
 Sub HitungBonus()
   Dim i As Integer
   Dim total As Long
   total = 0
   For i = 2 To 4
-    If Cells(i, 1).Value >= 100 Then
+    If Cells(i, 1).Value >= 100 And Cells(i, 1).Value < 200 Then
       Cells(i, 2).Value = "BONUS"
       total = total + 1
     Else
       Cells(i, 2).Value = "STD"
     End If
   Next i
-  MsgBox "Lulus: " & total
+  MsgBox "R&D " & "Jum'at: " & total & " (A+B=C)"
 End Sub
     `;
     const res = runGuidedVbaTrace(vba, [
@@ -147,8 +232,14 @@ End Sub
     expect(res.grid[1][1]).toBe("BONUS");
     expect(res.grid[2][1]).toBe("STD");
     expect(res.grid[3][1]).toBe("BONUS");
-    expect(res.messages).toEqual(["Lulus: 2"]);
+    expect(res.messages).toEqual(["R&D Jum'at: 2 (A+B=C)"]);
     expect(res.trace.length).toBeGreaterThan(5);
+
+    // Direct evalVbaExpr edge cases
+    expect(evalVbaExpr('"A" & "B"', {}, [])).toBe("AB");
+    expect(evalVbaExpr("(2 + 3) * 4", {}, [])).toBe(20);
+    expect(evalVbaExpr("5 * -2", {}, [])).toBe(-10);
+    expect(evalVbaExpr('"A+B=C"', {}, [])).toBe("A+B=C");
   });
 });
 
@@ -249,6 +340,12 @@ describe(".xlsx ExcelJS Export & Import Pipeline", () => {
     expect(imported.ok).toBe(true);
     expect(imported.workbook?.sheets[0].cells["D2"].raw).toBe("=B2*C2");
     expect(imported.workbook?.sheets[0].cells["C2"].raw).toBe(20000);
+
+    // Also verify browser ArrayBuffer input path (no Node Buffer needed)
+    const ab = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+    const importedFromAb = await importWorkbookFromXlsx(ab);
+    expect(importedFromAb.ok).toBe(true);
+    expect(importedFromAb.workbook?.sheets[0].cells["D2"].raw).toBe("=B2*C2");
 
     // Oversized check
     const tooBig = new Uint8Array(MAX_XLSX_BYTES + 10);

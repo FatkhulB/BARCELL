@@ -573,13 +573,20 @@ export function buildXRaySteps(
 
     const subCanonical = canonical.slice(node.start, node.end);
     const localizedExpr = canonicalToLocalized(`=${subCanonical}`, sep).slice(1);
-    const evalResult =
-      node === ast
-        ? {
-            kind: "scalar" as const,
-            value: evaluated.sheets[sheetName]?.cells[cellAddr]?.value ?? null,
-          }
-        : evaluateAstNode(node, evalCtx);
+    let evalResult: EvalValue;
+    if (node === ast) {
+      const spillMat = evalCtx.getSpillMatrix(sheetName, cellAddr);
+      if (spillMat && (spillMat.length > 1 || (spillMat[0]?.length ?? 0) > 1)) {
+        evalResult = { kind: "matrix", data: spillMat };
+      } else {
+        evalResult = {
+          kind: "scalar",
+          value: evaluated.sheets[sheetName]?.cells[cellAddr]?.value ?? null,
+        };
+      }
+    } else {
+      evalResult = evaluateAstNode(node, evalCtx);
+    }
 
     const xrayVal = evalValToXRay(evalResult);
     const matchingRefs = refs

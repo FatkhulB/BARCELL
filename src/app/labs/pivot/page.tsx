@@ -28,6 +28,7 @@ export default function PivotStudioPage() {
     filters: {},
   });
   const [verifiedIds, setVerifiedIds] = useState<string[]>([]);
+  const [verifyFeedback, setVerifyFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   const result = useMemo(
     () => computePivotTable(PIVOT_SALES_DATASET, config),
@@ -81,15 +82,43 @@ export default function PivotStudioPage() {
         setVerifiedIds((prev) => [...prev, challenge.id]);
         recordLabCompletion(`pivot-${challenge.id}`, "pivot_analytics", 25);
       }
+      setVerifyFeedback({
+        ok: true,
+        text: "Struktur Pivot 100% tepat! Rows, Columns, Values, Show Values As, dan Slicer sesuai brief.",
+      });
       playTactileSound("star_win", preferences.audioEnabled);
     } else {
+      const reasons: string[] = [];
+      if (!rowsOk)
+        reasons.push(
+          `Rows diharapkan [${challenge.requiredRows.join(", ") || "kosong"}], saat ini [${config.rows.join(", ") || "kosong"}]`
+        );
+      if (!colsOk)
+        reasons.push(
+          `Columns diharapkan [${challenge.requiredColumns.join(", ") || "kosong"}], saat ini [${config.columns.join(", ") || "kosong"}]`
+        );
+      if (!valOk)
+        reasons.push(
+          `Values diharapkan ${challenge.requiredAgg.toUpperCase()} of ${challenge.requiredValueField} (${challenge.requiredShowAs})`
+        );
+      if (!filterOk && challenge.requiredFilter)
+        reasons.push(
+          `Aktifkan Slicer ${challenge.requiredFilter.field} = ${challenge.requiredFilter.value}`
+        );
+      setVerifyFeedback({ ok: false, text: reasons.join(" · ") });
       playTactileSound("error", preferences.audioEnabled);
     }
   };
 
+  const activeAgg = config.values[0]?.agg ?? "sum";
+  const activeShowAs = config.values[0]?.showAs ?? "normal";
+
   const formatCellVal = (v: number) => {
     if (result.displayFormat === "percent") {
       return `${(v * 100).toFixed(1)}%`;
+    }
+    if (activeAgg === "count" || activeAgg === "distinct_count") {
+      return Math.round(v).toLocaleString("id-ID");
     }
     const f = config.values[0]?.field;
     if (f === "Omzet" || f === "Laba") {
@@ -119,7 +148,10 @@ export default function PivotStudioPage() {
             <button
               key={c.id}
               type="button"
-              onClick={() => setChallengeIdx(idx)}
+              onClick={() => {
+                setChallengeIdx(idx);
+                setVerifyFeedback(null);
+              }}
               className={cn(
                 "inline-flex items-center gap-1 rounded-lg border px-3 py-1.5 text-xs font-bold",
                 idx === challengeIdx
@@ -156,6 +188,22 @@ export default function PivotStudioPage() {
           </button>
         </div>
       </div>
+
+      {verifyFeedback && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={cn(
+            "mt-3 flex items-center gap-2 rounded-xl border p-3 text-xs font-semibold",
+            verifyFeedback.ok
+              ? "border-[var(--color-success)]/45 bg-[var(--color-success)]/12 text-[var(--color-success)]"
+              : "border-[var(--color-destructive)]/45 bg-[var(--color-destructive)]/10 text-[var(--color-destructive)]"
+          )}
+        >
+          {verifyFeedback.ok && <CheckCircle2 className="h-4 w-4 shrink-0" />}
+          <span>{verifyFeedback.text}</span>
+        </div>
+      )}
 
       <div className="mt-6 grid gap-6 lg:grid-cols-12">
         {/* Left 4 cols: PivotTable Fields + Slicers (100% Keyboard/Button Accessible) */}
@@ -394,9 +442,11 @@ export default function PivotStudioPage() {
                         </td>
                       ))}
                       <td className="border border-[var(--color-gridline)] bg-[var(--color-muted)]/40 px-3 py-2 text-right font-bold">
-                        {result.displayFormat === "percent"
-                          ? `${((result.rowTotals[ri] / (result.grandTotal || 1)) * 100).toFixed(1)}%`
-                          : formatCellVal(result.rowTotals[ri])}
+                        {activeShowAs === "pct_row"
+                          ? "100.0%"
+                          : result.displayFormat === "percent"
+                            ? `${((result.rowTotals[ri] / (result.grandTotal || 1)) * 100).toFixed(1)}%`
+                            : formatCellVal(result.rowTotals[ri])}
                       </td>
                     </tr>
                   ))}
@@ -407,9 +457,11 @@ export default function PivotStudioPage() {
                         key={ci}
                         className="border border-[var(--color-gridline)] px-3 py-2 text-right"
                       >
-                        {result.displayFormat === "percent"
-                          ? `${((ct / (result.grandTotal || 1)) * 100).toFixed(1)}%`
-                          : formatCellVal(ct)}
+                        {activeShowAs === "pct_col"
+                          ? "100.0%"
+                          : result.displayFormat === "percent"
+                            ? `${((ct / (result.grandTotal || 1)) * 100).toFixed(1)}%`
+                            : formatCellVal(ct)}
                       </td>
                     ))}
                     <td className="border border-[var(--color-gridline)] px-3 py-2 text-right text-[var(--color-primary)]">

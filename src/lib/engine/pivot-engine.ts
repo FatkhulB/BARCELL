@@ -73,6 +73,8 @@ export function computePivotTable(
   const rowKeySet = new Set<string>();
   const colKeySet = new Set<string>();
   const buckets = new Map<string, TabularRow[]>();
+  const rowBuckets = new Map<string, TabularRow[]>();
+  const colBuckets = new Map<string, TabularRow[]>();
 
   for (const row of filtered) {
     const rk = makeKey(row, config.rows);
@@ -83,6 +85,14 @@ export function computePivotTable(
     const arr = buckets.get(bk);
     if (arr) arr.push(row);
     else buckets.set(bk, [row]);
+
+    const rArr = rowBuckets.get(rk);
+    if (rArr) rArr.push(row);
+    else rowBuckets.set(rk, [row]);
+
+    const cArr = colBuckets.get(ck);
+    if (cArr) cArr.push(row);
+    else colBuckets.set(ck, [row]);
   }
 
   const rowHeaders = Array.from(rowKeySet).sort((a, b) => a.localeCompare(b));
@@ -95,11 +105,21 @@ export function computePivotTable(
     })
   );
 
-  const rowTotals = rawMatrix.map((r) => r.reduce((a, b) => a + b, 0));
-  const colTotals = colHeaders.map((_, ci) =>
+  // Aggregate underlying filtered buckets directly so avg / min / max / distinct_count totals are mathematically exact!
+  const rowTotals = rowHeaders.map((rk) =>
+    aggregateValues(rowBuckets.get(rk) ?? [], activeVal.field, activeVal.agg)
+  );
+  const colTotals = colHeaders.map((ck) =>
+    aggregateValues(colBuckets.get(ck) ?? [], activeVal.field, activeVal.agg)
+  );
+  const grandTotal = aggregateValues(filtered, activeVal.field, activeVal.agg);
+
+  // Sum-based denominators for % Show Values As calculations
+  const rawRowSums = rawMatrix.map((r) => r.reduce((a, b) => a + b, 0));
+  const rawColSums = colHeaders.map((_, ci) =>
     rawMatrix.reduce((acc, row) => acc + (row[ci] ?? 0), 0)
   );
-  const grandTotal = rowTotals.reduce((a, b) => a + b, 0);
+  const rawGrandSum = rawRowSums.reduce((a, b) => a + b, 0);
 
   // Apply Show Values As
   let matrix = rawMatrix.map((r) => [...r]);
@@ -108,17 +128,17 @@ export function computePivotTable(
   if (activeVal.showAs === "pct_grand") {
     displayFormat = "percent";
     matrix = rawMatrix.map((r) =>
-      r.map((v) => (grandTotal === 0 ? 0 : v / grandTotal))
+      r.map((v) => (rawGrandSum === 0 ? 0 : v / rawGrandSum))
     );
   } else if (activeVal.showAs === "pct_row") {
     displayFormat = "percent";
     matrix = rawMatrix.map((r, ri) =>
-      r.map((v) => (rowTotals[ri] === 0 ? 0 : v / rowTotals[ri]))
+      r.map((v) => (rawRowSums[ri] === 0 ? 0 : v / rawRowSums[ri]))
     );
   } else if (activeVal.showAs === "pct_col") {
     displayFormat = "percent";
     matrix = rawMatrix.map((r) =>
-      r.map((v, ci) => (colTotals[ci] === 0 ? 0 : v / colTotals[ci]))
+      r.map((v, ci) => (rawColSums[ci] === 0 ? 0 : v / rawColSums[ci]))
     );
   } else if (activeVal.showAs === "running_total") {
     matrix = rawMatrix.map((r) => [...r]);
@@ -135,7 +155,7 @@ export function computePivotTable(
     label,
     value:
       displayFormat === "percent"
-        ? (rowTotals[ri] / (grandTotal || 1)) * 100
+        ? (rawRowSums[ri] / (rawGrandSum || 1)) * 100
         : rowTotals[ri],
   }));
 

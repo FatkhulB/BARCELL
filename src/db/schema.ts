@@ -34,7 +34,7 @@ export const users = pgTable("users", {
 });
 
 export const syncLogs = pgTable("sync_logs", {
-  clientSyncId: uuid("client_sync_id").primaryKey(),
+  clientSyncId: text("client_sync_id").primaryKey(),
   userId: uuid("user_id")
     .notNull()
     .references(() => users.id, { onDelete: "cascade" }),

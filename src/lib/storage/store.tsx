@@ -210,28 +210,39 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
       isBoss?: boolean;
     }) => {
       const nowIso = new Date().toISOString();
+      const old = progress[missionId];
+      const prevStars = old?.bestStars ?? 0;
+      const bestStars = Math.max(prevStars, stars) as 0 | 1 | 2 | 3;
+      const xpDelta = Math.max(0, bestStars - prevStars) * 10 * (isBoss ? 2 : 1);
+      const entry: LocalMissionProgress = {
+        missionId,
+        bestStars,
+        bestEfficiencyScore: Math.max(old?.bestEfficiencyScore ?? 0, efficiencyScore),
+        attemptsCount: (old?.attemptsCount ?? 0) + 1,
+        isBoss: Boolean(isBoss || old?.isBoss),
+        firstCompletedAt: old?.firstCompletedAt ?? (stars >= 1 ? nowIso : undefined),
+        lastAttemptAt: nowIso,
+      };
       setProgress((prev) => {
-        const old = prev[missionId];
-        const prevStars = old?.bestStars ?? 0;
-        const bestStars = Math.max(prevStars, stars) as 0 | 1 | 2 | 3;
-        const xpDelta = Math.max(0, bestStars - prevStars) * 10 * (isBoss ? 2 : 1);
-        if (xpDelta > 0 || stars > 0) {
-          bumpTodayActivity(Math.max(xpDelta, stars > 0 ? 15 : 5));
-        }
-        const entry: LocalMissionProgress = {
+        const cur = prev[missionId];
+        const mergedEntry: LocalMissionProgress = {
           missionId,
-          bestStars,
-          bestEfficiencyScore: Math.max(old?.bestEfficiencyScore ?? 0, efficiencyScore),
-          attemptsCount: (old?.attemptsCount ?? 0) + 1,
-          isBoss: Boolean(isBoss || old?.isBoss),
-          firstCompletedAt: old?.firstCompletedAt ?? (stars >= 1 ? nowIso : undefined),
+          bestStars: Math.max(cur?.bestStars ?? 0, stars) as 0 | 1 | 2 | 3,
+          bestEfficiencyScore: Math.max(cur?.bestEfficiencyScore ?? 0, efficiencyScore),
+          attemptsCount: (cur?.attemptsCount ?? 0) + 1,
+          isBoss: Boolean(isBoss || cur?.isBoss),
+          firstCompletedAt: cur?.firstCompletedAt ?? (stars >= 1 ? nowIso : undefined),
           lastAttemptAt: nowIso,
         };
-        getBarcellDb()?.progress.put(entry).catch(() => {});
-        return { ...prev, [missionId]: entry };
+        getBarcellDb()?.progress.put(mergedEntry).catch(() => {});
+        return { ...prev, [missionId]: mergedEntry };
       });
+      if (xpDelta > 0 || stars > 0) {
+        bumpTodayActivity(Math.max(xpDelta, stars > 0 ? 15 : 5));
+      }
+      void entry;
     },
-    [bumpTodayActivity]
+    [bumpTodayActivity, progress]
   );
 
   const saveWorkbookDraft = useCallback((missionId: string, snapshot: WorkbookSnapshot) => {
@@ -345,9 +356,48 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
+      if (data.mode === "local_only") {
+        setSyncStatus("local");
+        setLastSyncMessage(
+          data.message ?? "Supabase belum dikonfigurasi. Progres tersimpan lokal di IndexedDB."
+        );
+        return;
+      }
+
+      // Hydrate cloud-merged state back into React state & IndexedDB (essential for cross-device sync!)
+      if (data.merged && typeof data.merged === "object") {
+        const merged = data.merged as SyncStateBundle;
+        const db = getBarcellDb();
+        if (merged.progress) {
+          setProgress(merged.progress);
+          await db?.progress.bulkPut(Object.values(merged.progress)).catch(() => {});
+        }
+        if (merged.workbooks) {
+          setWorkbooks(merged.workbooks);
+          await db?.workbooks.bulkPut(Object.values(merged.workbooks)).catch(() => {});
+        }
+        if (merged.drillItems) {
+          setDrillItems(merged.drillItems);
+          await db?.drillItems.bulkPut(Object.values(merged.drillItems)).catch(() => {});
+        }
+        if (merged.dojoRecords) {
+          setDojoRecords(merged.dojoRecords);
+          await db?.dojoRecords.bulkPut(Object.values(merged.dojoRecords)).catch(() => {});
+        }
+        if (merged.activityLog) {
+          setActivityLog(merged.activityLog);
+          await db?.activityLog.bulkPut(Object.values(merged.activityLog)).catch(() => {});
+        }
+        if (merged.preferences) {
+          const nextPrefs = { ...DEFAULT_PREFERENCES, ...merged.preferences };
+          setPreferences(nextPrefs);
+          await db?.preferences.put({ id: "me", ...nextPrefs }).catch(() => {});
+        }
+      }
+
       setSyncStatus("synced");
       setLastSyncMessage(
-        `Tersinkronisasi: ${data.summary?.missionsMerged ?? 0} misi, ${data.summary?.xpTotal ?? 0} XP, streak ${data.summary?.streakCurrent ?? 0} hari.`
+        `Tersinkronisasi: ${data.summary?.missionsMerged ?? 0} misi, ${data.summary?.workbooksSynced ?? 0} workbook, ${data.summary?.xpTotal ?? 0} XP, streak ${data.summary?.streakCurrent ?? 0} hari.`
       );
     } catch {
       setSyncStatus("error");
@@ -405,6 +455,10 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
         setProgress(parsed.progress);
         db?.progress.bulkPut(Object.values(parsed.progress)).catch(() => {});
       }
+      if (parsed.workbooks) {
+        setWorkbooks(parsed.workbooks);
+        db?.workbooks.bulkPut(Object.values(parsed.workbooks)).catch(() => {});
+      }
       if (parsed.drillItems) {
         setDrillItems(parsed.drillItems);
         db?.drillItems.bulkPut(Object.values(parsed.drillItems)).catch(() => {});
@@ -416,6 +470,24 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
       if (parsed.activityLog) {
         setActivityLog(parsed.activityLog);
         db?.activityLog.bulkPut(Object.values(parsed.activityLog)).catch(() => {});
+      }
+      if (parsed.placementBonus && typeof parsed.placementBonus === "object") {
+        setPlacementBonus(parsed.placementBonus);
+        if (typeof window !== "undefined") {
+          window.localStorage.setItem(
+            "barcell_placement_bonus",
+            JSON.stringify(parsed.placementBonus)
+          );
+        }
+      }
+      if (Array.isArray(parsed.completedLabs)) {
+        setCompletedLabs(parsed.completedLabs);
+        if (typeof window !== "undefined") {
+          window.localStorage.setItem(
+            "barcell_completed_labs",
+            JSON.stringify(parsed.completedLabs)
+          );
+        }
       }
       return true;
     } catch {
@@ -460,7 +532,10 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
   }, [activityLog, completedLabs.length, dojoRecords, drillItems, preferences, progress, workbooks]);
 
   const levelInfo = useMemo(() => computeLevelInfo(xpTotal), [xpTotal]);
-  const streaks = useMemo(() => computeStreaksFromActivity(activityLog), [activityLog]);
+  const streaks = useMemo(
+    () => computeStreaksFromActivity(activityLog, todayIsoKey()),
+    [activityLog]
+  );
 
   const skillRadar = useMemo(() => {
     const dojoTopAcc = Object.values(dojoRecords).reduce(

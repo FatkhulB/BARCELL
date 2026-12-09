@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   CheckCircle2,
   Clock,
+  Flag,
   Lock,
   Play,
   RefreshCw,
@@ -12,10 +13,10 @@ import {
   Star,
 } from "lucide-react";
 import { getMissionBySlug } from "@/data/curriculum";
-import { cloneWorkbook } from "@/lib/engine/grader";
+import { cloneWorkbook, gradeMissionSubmission } from "@/lib/engine/grader";
 import { mutateExamWorkbook } from "@/lib/engine/seeded-mutation";
 import { evaluateWorkbook } from "@/lib/engine/workbook-engine";
-import type { GradeResult, MissionDefinition } from "@/lib/engine/types";
+import type { GradeResult, MissionDefinition, WorkbookSnapshot } from "@/lib/engine/types";
 import { SpreadsheetStudio } from "@/components/studio/SpreadsheetStudio";
 import { cn } from "@/lib/utils";
 
@@ -71,12 +72,29 @@ function buildSeededExamMissions(seed: string): MissionDefinition[] {
 export default function PersonalMockExamPage() {
   const [seed, setSeed] = useState("BARCELL-2026-A1");
   const [started, setStarted] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
   const [taskIdx, setTaskIdx] = useState(0);
   const [results, setResults] = useState<Record<number, GradeResult>>({});
+  const [examDrafts, setExamDrafts] = useState<Record<number, WorkbookSnapshot>>({});
   const [remainingSec, setRemainingSec] = useState(20 * 60);
 
   const examTasks = useMemo(() => buildSeededExamMissions(seed), [seed]);
-  const allGraded = Object.keys(results).length === examTasks.length && examTasks.length > 0;
+  const allGraded =
+    submitted || (Object.keys(results).length === examTasks.length && examTasks.length > 0);
+
+  const finalizeExam = useCallback(() => {
+    setResults((prev) => {
+      const next: Record<number, GradeResult> = { ...prev };
+      examTasks.forEach((task, i) => {
+        if (!next[i]) {
+          const draft = examDrafts[i] ?? task.initialWorkbook;
+          next[i] = gradeMissionSubmission(task, draft, { hintsStageUsed: 0 });
+        }
+      });
+      return next;
+    });
+    setSubmitted(true);
+  }, [examDrafts, examTasks]);
 
   useEffect(() => {
     if (!started || allGraded) return;
@@ -86,10 +104,19 @@ export default function PersonalMockExamPage() {
     return () => clearInterval(id);
   }, [allGraded, started]);
 
+  // Auto-submit exam cleanly when countdown reaches 00:00
+  useEffect(() => {
+    if (started && !allGraded && remainingSec === 0) {
+      finalizeExam();
+    }
+  }, [allGraded, finalizeExam, remainingSec, started]);
+
   const regenerateSeed = () => {
     const token = Math.random().toString(36).slice(2, 7).toUpperCase();
     setSeed(`BARCELL-${token}`);
     setResults({});
+    setExamDrafts({});
+    setSubmitted(false);
     setTaskIdx(0);
     setRemainingSec(20 * 60);
     setStarted(false);
@@ -261,11 +288,21 @@ export default function PersonalMockExamPage() {
           </div>
         </div>
 
-        <div className="tabular-cell inline-flex items-center gap-1.5 font-bold text-[var(--color-foreground)]">
-          <Clock className="h-3.5 w-3.5 text-[var(--color-accent)]" />
-          <span>
-            {mm}:{ss}
-          </span>
+        <div className="flex items-center gap-3">
+          <div className="tabular-cell inline-flex items-center gap-1.5 font-bold text-[var(--color-foreground)]">
+            <Clock className="h-3.5 w-3.5 text-[var(--color-accent)]" />
+            <span>
+              {mm}:{ss}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={finalizeExam}
+            className="inline-flex items-center gap-1 rounded-md border border-[var(--color-primary)]/40 bg-[var(--color-primary)]/10 px-2.5 py-1 font-bold text-[var(--color-primary)] hover:bg-[var(--color-primary)] hover:text-[var(--color-on-primary)]"
+          >
+            <Flag className="h-3 w-3" />
+            <span>Kumpulkan Ujian</span>
+          </button>
         </div>
       </div>
 
@@ -273,6 +310,10 @@ export default function PersonalMockExamPage() {
         <SpreadsheetStudio
           key={examTasks[taskIdx].id}
           mission={examTasks[taskIdx]}
+          initialSnapshot={examDrafts[taskIdx]}
+          onWorkbookChange={(wb) =>
+            setExamDrafts((prev) => ({ ...prev, [taskIdx]: wb }))
+          }
           isMockExam
           onExamGraded={(res) => {
             setResults((prev) => ({ ...prev, [taskIdx]: res }));

@@ -311,7 +311,11 @@ export function generatePowerQueryMCode(
   sourceName: string,
   steps: PowerQueryStep[]
 ): string {
-  const lines: string[] = ["let", `    Source = Excel.CurrentWorkbook(){[Name="${sourceName}"]}[Content]`];
+  const sourceComma = steps.length > 0 ? "," : "";
+  const lines: string[] = [
+    "let",
+    `    Source = Excel.CurrentWorkbook(){[Name="${sourceName}"]}[Content]${sourceComma}`,
+  ];
   let prevVar = "Source";
 
   steps.forEach((step, idx) => {
@@ -335,9 +339,24 @@ export function generatePowerQueryMCode(
       case "fill_down":
         expr = `Table.FillDown(${prevVar}, {"${step.column}"})`;
         break;
-      case "filter_rows":
-        expr = `Table.SelectRows(${prevVar}, each [${step.column}] <> null and [${step.column}] <> "")`;
+      case "filter_rows": {
+        const valLiteral =
+          typeof step.value === "number"
+            ? String(step.value)
+            : `"${String(step.value ?? "").replace(/"/g, '""')}"`;
+        if (step.operator === "not_empty") {
+          expr = `Table.SelectRows(${prevVar}, each [${step.column}] <> null and [${step.column}] <> "")`;
+        } else if (step.operator === "equals") {
+          expr = `Table.SelectRows(${prevVar}, each [${step.column}] = ${valLiteral})`;
+        } else if (step.operator === "not_equals") {
+          expr = `Table.SelectRows(${prevVar}, each [${step.column}] <> ${valLiteral})`;
+        } else if (step.operator === "gt") {
+          expr = `Table.SelectRows(${prevVar}, each [${step.column}] > ${Number(step.value ?? 0)})`;
+        } else if (step.operator === "contains") {
+          expr = `Table.SelectRows(${prevVar}, each Text.Contains(Text.From([${step.column}]), ${valLiteral}))`;
+        }
         break;
+      }
       case "replace_values":
         expr = `Table.ReplaceValue(${prevVar}, "${step.find}", "${step.replace}", Replacer.ReplaceText, {"${step.column}"})`;
         break;

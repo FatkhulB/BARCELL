@@ -154,4 +154,30 @@ describe("Hybrid HyperFormula + Excel 365 AST Pack", () => {
     const deps = getCellDependents(wb, "Data", "D2");
     expect(deps).toEqual([{ sheet: "Data", address: "E2" }]);
   });
+
+  it("returns an array preview for the root X-Ray step of a Dynamic Array spill formula", () => {
+    const wb = makeSheet({
+      A1: "Kota",
+      B1: "Omzet",
+      A2: "Jakarta",
+      B2: 120,
+      A3: "Bandung",
+      B3: 90,
+      A4: "Jakarta",
+      B4: 250,
+      D2: '=FILTER(A2:B4,A2:A4="Jakarta")',
+    });
+
+    const steps = buildXRaySteps(wb, "Data", "D2", ";");
+    const rootStep = steps[steps.length - 1];
+    expect(rootStep.evaluatedValue.kind).toBe("array");
+    if (rootStep.evaluatedValue.kind === "array") {
+      expect(rootStep.evaluatedValue.rows).toBe(2);
+      expect(rootStep.evaluatedValue.cols).toBe(2);
+      expect(rootStep.evaluatedValue.preview5x5).toEqual([
+        ["Jakarta", 120],
+        ["Jakarta", 250],
+      ]);
+    }
+  });
 });

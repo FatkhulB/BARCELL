@@ -1,17 +1,25 @@
 "use client";
 
 import React, { useEffect } from "react";
-import { ThemeProvider } from "next-themes";
+import { ThemeProvider, useTheme } from "next-themes";
 import { BarcellStoreProvider, useBarcellStore } from "@/lib/storage/store";
 
-function ReducedMotionSync({ children }: { children: React.ReactNode }) {
-  const { preferences } = useBarcellStore();
+function PreferenceRuntimeSync({ children }: { children: React.ReactNode }) {
+  const { hydrated, preferences } = useBarcellStore();
+  const { setTheme } = useTheme();
+
   useEffect(() => {
     document.documentElement.setAttribute(
       "data-reduced-motion",
       preferences.reducedMotion ? "true" : "false"
     );
   }, [preferences.reducedMotion]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    setTheme(preferences.theme);
+  }, [hydrated, preferences.theme, setTheme]);
+
   return <>{children}</>;
 }
 
@@ -19,7 +27,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
   return (
     <ThemeProvider attribute="class" defaultTheme="light" enableSystem>
       <BarcellStoreProvider>
-        <ReducedMotionSync>{children}</ReducedMotionSync>
+        <PreferenceRuntimeSync>{children}</PreferenceRuntimeSync>
       </BarcellStoreProvider>
     </ThemeProvider>
   );

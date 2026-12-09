@@ -57,6 +57,21 @@ export function SvgDataFlowOverlay({
   const [paths, setPaths] = useState<ConnectorPath[]>([]);
   const [svgSize, setSvgSize] = useState({ width: 0, height: 0 });
   const [crossSheetRefs, setCrossSheetRefs] = useState<FormulaReferenceSpan[]>([]);
+  const [layoutTick, setLayoutTick] = useState(0);
+
+  // Re-measure connectors whenever split-screen panel or window resizes
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    const bump = () => setLayoutTick((t) => t + 1);
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(bump) : null;
+    ro?.observe(container);
+    window.addEventListener("resize", bump);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", bump);
+    };
+  }, [containerRef]);
 
   useEffect(() => {
     const raf = requestAnimationFrame(() => {
@@ -159,7 +174,7 @@ export function SvgDataFlowOverlay({
     });
 
     return () => cancelAnimationFrame(raf);
-  }, [activeCell, activeSheet, containerRef, dependents, references, revision, showDependents]);
+  }, [activeCell, activeSheet, containerRef, dependents, layoutTick, references, revision, showDependents]);
 
   return (
     <>

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MISSIONS } from "../curriculum";
 import { PLAYBOOK_FUNCTIONS } from "../playbook";
-import { cloneWorkbook, gradeMissionSubmission } from "@/lib/engine/grader";
+import { cloneWorkbook, gradeMissionSubmission, validateAntiSpoilerHint } from "@/lib/engine/grader";
 import { evaluateWorkbook } from "@/lib/engine/workbook-engine";
 
 describe("Barcell Curriculum & Playbook Integrity Suite", () => {
@@ -14,6 +14,13 @@ describe("Barcell Curriculum & Playbook Integrity Suite", () => {
       expect(weightSum, `Mission ${mission.slug} skillWeights sum`).toBeCloseTo(1.0, 5);
       for (const step of mission.steps) {
         expect(step.staticHints).toHaveLength(3);
+        for (const hint of step.staticHints) {
+          const spoilerCheck = validateAntiSpoilerHint(mission, hint, ",");
+          expect(
+            spoilerCheck.safe,
+            `Mission ${mission.slug} static hint leaked D1 solution: ${spoilerCheck.leakedFormula}`
+          ).toBe(true);
+        }
       }
     }
   });
