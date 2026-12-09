@@ -205,4 +205,5 @@ export interface UserPreferences {
   audioEnabled: boolean;
   reducedMotion: boolean;
   displayName: string;
+  updatedAt?: string;
 }

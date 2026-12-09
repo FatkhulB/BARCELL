@@ -13,12 +13,16 @@ create table if not exists public.users (
   theme text not null default 'light' check (theme in ('light', 'dark', 'system')),
   audio_enabled boolean not null default false,
   reduced_motion boolean not null default false,
+  preferences_updated_at timestamptz,
   xp_total integer not null default 0,
   streak_current integer not null default 0,
   longest_streak integer not null default 0,
   updated_at timestamptz not null default now(),
   created_at timestamptz not null default now()
 );
+
+alter table public.users
+  add column if not exists preferences_updated_at timestamptz;
 
 create table if not exists public.sync_logs (
   client_sync_id text primary key,

@@ -31,6 +31,9 @@ import { cn } from "@/lib/utils";
 
 type SandboxTab = "office_scripts" | "guided_vba" | "what_if";
 
+const SENSITIVITY_RATES = [0.07, 0.08, 0.09, 0.1, 0.11];
+const SENSITIVITY_TENORS = [5, 10, 15, 20];
+
 export default function AutomationLabPage() {
   const { preferences, recordLabCompletion } = useBarcellStore();
   const [tab, setTab] = useState<SandboxTab>("office_scripts");
@@ -62,11 +65,9 @@ export default function AutomationLabPage() {
     [fixedCost, monthlyUnits, targetProfit, unitCost]
   );
 
-  const sensitivityRates = [0.07, 0.08, 0.09, 0.1, 0.11];
-  const sensitivityTenors = [5, 10, 15, 20];
   const sensitivity = useMemo(
     () =>
-      buildSensitivityTable(sensitivityRates, sensitivityTenors, (r, y) =>
+      buildSensitivityTable(SENSITIVITY_RATES, SENSITIVITY_TENORS, (r, y) =>
         Math.round(calcMonthlyPmt(r, y, kprPrincipal))
       ),
     [kprPrincipal]
@@ -493,7 +494,7 @@ export default function AutomationLabPage() {
                     <th className="border border-[var(--color-gridline)] bg-[var(--color-header-surface)] px-3 py-2 text-left">
                       Bunga \ Tenor
                     </th>
-                    {sensitivityTenors.map((yr) => (
+                    {SENSITIVITY_TENORS.map((yr) => (
                       <th
                         key={yr}
                         className="border border-[var(--color-gridline)] bg-[var(--color-header-surface)] px-3 py-2 text-right font-bold"
@@ -505,9 +506,9 @@ export default function AutomationLabPage() {
                 </thead>
                 <tbody>
                   {sensitivity.matrix.map((row, ri) => (
-                    <tr key={sensitivityRates[ri]}>
+                    <tr key={SENSITIVITY_RATES[ri]}>
                       <td className="border border-[var(--color-gridline)] bg-[var(--color-header-surface)] px-3 py-2 font-bold">
-                        {(sensitivityRates[ri] * 100).toFixed(0)}% / thn
+                        {(SENSITIVITY_RATES[ri] * 100).toFixed(0)}% / thn
                       </td>
                       {row.map((val, ci) => {
                         const ratio =

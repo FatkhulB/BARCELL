@@ -11,6 +11,7 @@ import {
 import type { SkillAxis, UserPreferences, WorkbookSnapshot } from "@/lib/engine/types";
 import { getBarcellDb, hashWorkbookSnapshot } from "./dexie-db";
 import {
+  parseIsoTimestampMs,
   recomputeDeterministicXp,
   type LocalActivityDay,
   type LocalDojoRecord,
@@ -60,7 +61,7 @@ interface BarcellStoreValue {
   resetLocalSandbox: () => Promise<void>;
 }
 
-const DEFAULT_PREFERENCES: UserPreferences = {
+export const DEFAULT_PREFERENCES: UserPreferences = {
   argSeparator: ";",
   osKeymap: "mac",
   theme: "light",
@@ -68,6 +69,41 @@ const DEFAULT_PREFERENCES: UserPreferences = {
   reducedMotion: false,
   displayName: "Fatkhul Barri",
 };
+
+export function sanitizePreferences(raw: Partial<UserPreferences>): UserPreferences {
+  const updatedAtMs = parseIsoTimestampMs(raw.updatedAt);
+  return {
+    argSeparator: raw.argSeparator === "," ? "," : DEFAULT_PREFERENCES.argSeparator,
+    osKeymap: raw.osKeymap === "win" ? "win" : DEFAULT_PREFERENCES.osKeymap,
+    theme:
+      raw.theme === "dark" || raw.theme === "system" ? raw.theme : DEFAULT_PREFERENCES.theme,
+    audioEnabled:
+      typeof raw.audioEnabled === "boolean"
+        ? raw.audioEnabled
+        : DEFAULT_PREFERENCES.audioEnabled,
+    reducedMotion:
+      typeof raw.reducedMotion === "boolean"
+        ? raw.reducedMotion
+        : DEFAULT_PREFERENCES.reducedMotion,
+    displayName:
+      typeof raw.displayName === "string" ? raw.displayName : DEFAULT_PREFERENCES.displayName,
+    ...(updatedAtMs !== null ? { updatedAt: new Date(updatedAtMs).toISOString() } : {}),
+  };
+}
+
+export function applyPreferencePatch(
+  prev: UserPreferences,
+  patch: Partial<UserPreferences>,
+  nowIso: string = new Date().toISOString()
+): UserPreferences {
+  const nextUpdatedAt =
+    parseIsoTimestampMs(patch.updatedAt) !== null ? patch.updatedAt : nowIso;
+  return sanitizePreferences({
+    ...prev,
+    ...patch,
+    updatedAt: nextUpdatedAt,
+  });
+}
 
 const BarcellStoreContext = createContext<BarcellStoreValue | null>(null);
 
@@ -117,16 +153,14 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
         if (!active) return;
 
         if (prefRow) {
-          const { id: _ignore, ...rest } = prefRow;
-          void _ignore;
-          setPreferences({ ...DEFAULT_PREFERENCES, ...rest });
+          setPreferences(sanitizePreferences(prefRow));
         } else if (typeof navigator !== "undefined") {
           const isMac = /mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent);
-          const isIndo = (navigator.language || "").toLowerCase().startsWith("id");
+          // Leave updatedAt undefined on auto-detected fresh-device defaults so first cloud sign-in never clobbers cloud preferences.
           const detected: UserPreferences = {
             ...DEFAULT_PREFERENCES,
             osKeymap: isMac ? "mac" : "win",
-            argSeparator: isIndo ? ";" : ";", // default ';' for Indonesian workplace realism
+            argSeparator: ";", // default ';' for Indonesian workplace Excel realism
           };
           setPreferences(detected);
           await db.preferences.put({ id: "me", ...detected });
@@ -191,7 +225,7 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
 
   const updatePreferences = useCallback((patch: Partial<UserPreferences>) => {
     setPreferences((prev) => {
-      const next = { ...prev, ...patch };
+      const next = applyPreferencePatch(prev, patch);
       getBarcellDb()?.preferences.put({ id: "me", ...next }).catch(() => {});
       return next;
     });
@@ -214,15 +248,6 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
       const prevStars = old?.bestStars ?? 0;
       const bestStars = Math.max(prevStars, stars) as 0 | 1 | 2 | 3;
       const xpDelta = Math.max(0, bestStars - prevStars) * 10 * (isBoss ? 2 : 1);
-      const entry: LocalMissionProgress = {
-        missionId,
-        bestStars,
-        bestEfficiencyScore: Math.max(old?.bestEfficiencyScore ?? 0, efficiencyScore),
-        attemptsCount: (old?.attemptsCount ?? 0) + 1,
-        isBoss: Boolean(isBoss || old?.isBoss),
-        firstCompletedAt: old?.firstCompletedAt ?? (stars >= 1 ? nowIso : undefined),
-        lastAttemptAt: nowIso,
-      };
       setProgress((prev) => {
         const cur = prev[missionId];
         const mergedEntry: LocalMissionProgress = {
@@ -240,7 +265,6 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
       if (xpDelta > 0 || stars > 0) {
         bumpTodayActivity(Math.max(xpDelta, stars > 0 ? 15 : 5));
       }
-      void entry;
     },
     [bumpTodayActivity, progress]
   );
@@ -389,7 +413,7 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
           await db?.activityLog.bulkPut(Object.values(merged.activityLog)).catch(() => {});
         }
         if (merged.preferences) {
-          const nextPrefs = { ...DEFAULT_PREFERENCES, ...merged.preferences };
+          const nextPrefs = sanitizePreferences(merged.preferences);
           setPreferences(nextPrefs);
           await db?.preferences.put({ id: "me", ...nextPrefs }).catch(() => {});
         }
@@ -448,8 +472,9 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
       if (!parsed || typeof parsed !== "object") return false;
       const db = getBarcellDb();
       if (parsed.preferences) {
-        setPreferences({ ...DEFAULT_PREFERENCES, ...parsed.preferences });
-        db?.preferences.put({ id: "me", ...DEFAULT_PREFERENCES, ...parsed.preferences }).catch(() => {});
+        const nextPrefs = sanitizePreferences(parsed.preferences);
+        setPreferences(nextPrefs);
+        db?.preferences.put({ id: "me", ...nextPrefs }).catch(() => {});
       }
       if (parsed.progress) {
         setProgress(parsed.progress);

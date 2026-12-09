@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { mergeLocalAndCloudState, type SyncStateBundle } from "@/lib/sync/merge-logic";
+import {
+  mergeLocalAndCloudState,
+  parseIsoTimestampMs,
+  type SyncStateBundle,
+} from "@/lib/sync/merge-logic";
 import {
   createServerSupabaseClient,
   isServerSupabaseConfigured,
@@ -21,6 +25,21 @@ const syncRequestSchema = z.object({
       audioEnabled: z.boolean(),
       reducedMotion: z.boolean(),
       displayName: z.string(),
+      updatedAt: z
+        .union([
+          z
+            .string()
+            .refine(
+              (val) => parseIsoTimestampMs(val) !== null,
+              "Timestamp preferences.updatedAt tidak valid"
+            ),
+          z.null(),
+        ])
+        .optional()
+        .transform((val) => {
+          const ms = parseIsoTimestampMs(val);
+          return ms !== null ? new Date(ms).toISOString() : undefined;
+        }),
     }),
   }),
 });
@@ -112,6 +131,15 @@ export async function POST(req: Request) {
     }
 
     const cloudUser = userRes.data;
+    const rawCloudPrefsTs =
+      cloudUser?.preferences_updated_at instanceof Date
+        ? cloudUser.preferences_updated_at.toISOString()
+        : typeof cloudUser?.preferences_updated_at === "string"
+          ? cloudUser.preferences_updated_at
+          : null;
+    const cloudPrefsMs = parseIsoTimestampMs(rawCloudPrefsTs);
+    const cloudPrefsUpdatedAt =
+      cloudPrefsMs !== null ? new Date(cloudPrefsMs).toISOString() : undefined;
     const cloudBundle: SyncStateBundle = {
       progress: Object.fromEntries(
         (progRes.data ?? []).map((r) => [
@@ -184,6 +212,7 @@ export async function POST(req: Request) {
             audioEnabled: Boolean(cloudUser.audio_enabled),
             reducedMotion: Boolean(cloudUser.reduced_motion),
             displayName: cloudUser.display_name || bundle.preferences.displayName,
+            ...(cloudPrefsUpdatedAt ? { updatedAt: cloudPrefsUpdatedAt } : {}),
           }
         : bundle.preferences,
       processedSyncIds: [],
@@ -214,6 +243,7 @@ export async function POST(req: Request) {
           theme: mergeResult.merged.preferences.theme,
           audio_enabled: mergeResult.merged.preferences.audioEnabled,
           reduced_motion: mergeResult.merged.preferences.reducedMotion,
+          preferences_updated_at: mergeResult.merged.preferences.updatedAt ?? null,
           xp_total: mergeResult.summary.xpTotal,
           streak_current: mergeResult.summary.streakCurrent,
           longest_streak: mergeResult.summary.longestStreak,

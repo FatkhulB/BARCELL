@@ -1,7 +1,7 @@
 # Barcell — Session Handoff Document
 
-**Written:** 2026-12-09 23:05 WIB (`Asia/Jakarta`)  
-> **Note for next agent:** Every claim below was verified at the timestamp above, but repository state, dependencies, or environment configuration may have moved on. Check `git status`, `npm test`, `npm run typecheck`, and `.env.local` before acting.
+**Written:** 2026-12-09 23:33 WIB (`Asia/Jakarta`)  
+> **Note for next agent:** Every claim below was verified at the timestamp above, but repository state, dependencies, or environment configuration may have moved on. Check `git status`, `npm run lint`, `npm test`, `npm run typecheck`, and `.env.local` before acting.
 
 ---
 
@@ -18,8 +18,13 @@ The workspace was cleanly rebranded from `SheetCraft` to **Barcell** (`/Users/fa
 - **Next.js App Router Web App (`src/`):**
   - Core Engine (`src/lib/engine/`): Regional `,`↔`;` Lexer + embedded prose formula localizer, Cell Coords & `F4` 4-State Cycler, Formula AST Parser, Hybrid `HyperFormula` + Custom Excel 365 AST Pack (`XLOOKUP`, `XMATCH`, `FILTER`, `SORT`, `SORTBY`, `UNIQUE`, `SEQUENCE`, `TEXTSPLIT`, `TEXTBEFORE`, `TEXTAFTER`, `VSTACK`, `HSTACK`, `TAKE`, `DROP`, `LET`, `LAMBDA`, `IFS`, `SWITCH`, `AVERAGEIFS`, `#SPILL!` collision safety), Formula X-Ray Stepper (including root Dynamic Array 5×5 preview), Layer-1 5-Dimension AST Differential Grader + balanced-paren Anti-Spoiler Validator, Pivot Engine (exact underlying-row totals for `avg`/`min`/`max`/`distinct_count`), Power Query ETL + valid M-Code + Month-2 Refresh verification, Loop-Guarded Web Worker Office Scripts TS (`3000ms` terminate watchdog) & Quote-Aware Recursive-Descent Guided VBA Execution Trace, What-If Goal Seek & 2D Sensitivity Heatmap, FSRS-Lite, 6-Axis Skill Radar (local-date streaks), Seeded Exam Mutation (`mulberry32`), and browser-safe `ExcelJS` `.xlsx` Import/Export (`ArrayBuffer`, zero Node `Buffer` dependency).
   - Content (`src/data/`): 17 fully graded Indonesian missions (Tier 1–5, Bosses, 4 Broken Sheet Clinic cases, 2 Capstones `.xlsx` — all static hints verified spoiler-free), 2 Shortcut Dojo arenas (with macOS `Option+=` / physical `e.code` parity), 3 Pivot challenges, 2 Power Query ETL labs with Month-2 refresh data, 8-question Adaptive Placement Test, 10 Daily Drill FSRS cards (stable session deck), and 68 Interactive Formula Playbook functions.
-  - Storage & Personal Cloud Sync: Dexie `IndexedDB` (`barcell_sandbox_v1`) with saved mission draft restoration + Drizzle schema (`src/db/schema.ts`) + Supabase RLS SQL migration (`supabase/migrations/0001_barcell_personal_schema.sql`) + `POST /api/sync/merge` (upserting all 7 personal tables with error checking + client-side `data.merged` hydration) + `POST /api/coach/hint`.
-  - Verification at handoff: `npm run typecheck` (0 errors), `npm test` (8 test files / 41 tests passed), `npm run build` (106/106 routes compiled, zero cyclic CSS variables), live `next start` HTTP smoke test (21/21 routes HTTP 200, localized prose hint HTTP 200, exam lockout HTTP 403).
+  - Storage & Personal Cloud Sync: Dexie `IndexedDB` (`barcell_sandbox_v1`) with saved mission draft restoration + timestamp-tracked preferences (`UserPreferences.updatedAt` / `users.preferences_updated_at` so untouched fresh-device defaults never clobber customized cloud preferences) + Drizzle schema (`src/db/schema.ts`) + Supabase RLS SQL migration (`supabase/migrations/0001_barcell_personal_schema.sql`) + `POST /api/sync/merge` (upserting all 7 personal tables with error checking, timestamp-based preference conflict resolution, and client-side `data.merged` hydration) + `POST /api/coach/hint`.
+  - Linting & Code Quality: ESLint 9 flat config (`eslint.config.mjs` extending `next/core-web-vitals` and `next/typescript`) wired to `"lint": "eslint --max-warnings=0 ."` in `package.json`, covering all 74 repository JS/TS/TSX/MJS files with 0 errors and 0 warnings.
+  - Final Verification:
+    - `npm run lint` (`eslint --max-warnings=0 .`): **0 errors, 0 warnings**
+    - `npm test` (`vitest run`): **8/8 test files, 47/47 tests passed** (including preference conflict-resolution regression coverage for fresh devices, legacy cloud rows, timezone offsets, Postgres `timestamptz` formats, and invalid timestamp rejection)
+    - `npm run typecheck` (`tsc --noEmit`): **0 errors**
+    - `npm run build` (`next build`): **106/106 routes compiled** (build-time ESLint + TypeScript validation passed, zero cyclic CSS variables)
 
 ---
 

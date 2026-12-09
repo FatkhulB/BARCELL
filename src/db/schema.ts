@@ -26,6 +26,7 @@ export const users = pgTable("users", {
   theme: text("theme").notNull().default("light"),
   audioEnabled: boolean("audio_enabled").notNull().default(false),
   reducedMotion: boolean("reduced_motion").notNull().default(false),
+  preferencesUpdatedAt: timestamp("preferences_updated_at", { withTimezone: true }),
   xpTotal: integer("xp_total").notNull().default(0),
   streakCurrent: integer("streak_current").notNull().default(0),
   longestStreak: integer("longest_streak").notNull().default(0),

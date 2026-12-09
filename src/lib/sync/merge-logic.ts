@@ -62,11 +62,66 @@ export interface MergeOutput {
   summary: MergeSummary;
 }
 
+const ISO_TIMESTAMP_PATTERN =
+  /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}(?::?\d{2})?)$/i;
+
+/**
+ * Parse a strict ISO-8601 / Postgres timestamptz string into epoch milliseconds.
+ * Rejects bare numeric strings (e.g. "12345"), empty strings, and unparseable values.
+ */
+export function parseIsoTimestampMs(ts?: string | null): number | null {
+  if (!ts || typeof ts !== "string") return null;
+  const trimmed = ts.trim();
+  if (!ISO_TIMESTAMP_PATTERN.test(trimmed)) return null;
+  const ms = Date.parse(trimmed);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/**
+ * Resolve UserPreferences conflicts using last-write-wins timestamp semantics:
+ * - Untouched fresh-device local defaults (no valid updatedAt) never clobber cloud preferences.
+ * - Customized local preferences win if cloud has no timestamp or local is strictly newer.
+ * - Newer cloud timestamps or exact ties preserve cloud preferences deterministically.
+ */
+export function mergePreferences(
+  local: UserPreferences,
+  cloud: UserPreferences
+): UserPreferences {
+  const localMs = parseIsoTimestampMs(local.updatedAt);
+  const cloudMs = parseIsoTimestampMs(cloud.updatedAt);
+
+  if (localMs !== null && (cloudMs === null || localMs > cloudMs)) {
+    return {
+      argSeparator: local.argSeparator,
+      osKeymap: local.osKeymap,
+      theme: local.theme,
+      audioEnabled: local.audioEnabled,
+      reducedMotion: local.reducedMotion,
+      displayName: local.displayName,
+      updatedAt: new Date(localMs).toISOString(),
+    };
+  }
+
+  const cloudBase: UserPreferences = {
+    argSeparator: cloud.argSeparator,
+    osKeymap: cloud.osKeymap,
+    theme: cloud.theme,
+    audioEnabled: cloud.audioEnabled,
+    reducedMotion: cloud.reducedMotion,
+    displayName: cloud.displayName,
+  };
+
+  return cloudMs !== null
+    ? { ...cloudBase, updatedAt: new Date(cloudMs).toISOString() }
+    : cloudBase;
+}
+
 /**
  * Pure deterministic Idempotent Guest-to-Cloud Merge (PRD.md §10.2).
  * - Duplicate clientSyncId returns identical result without re-mutating state.
  * - Progress uses max(bestStars, bestEfficiencyScore).
  * - Newer local workbook with differing hash archives old cloud snapshot instead of overwriting silently.
+ * - Preferences use timestamp-based conflict resolution so untouched fresh-device defaults never clobber cloud preferences.
  * - XP and streaks recompute deterministically from deduplicated merged progress & activity logs.
  */
 export function mergeLocalAndCloudState(
@@ -200,7 +255,7 @@ export function mergeLocalAndCloudState(
     drillItems: mergedDrills,
     dojoRecords: mergedDojo,
     activityLog: mergedActivity,
-    preferences: { ...cloud.preferences, ...local.preferences },
+    preferences: mergePreferences(local.preferences, cloud.preferences),
     processedSyncIds: [...existingSyncIds, clientSyncId],
   };
 

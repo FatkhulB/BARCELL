@@ -272,4 +272,228 @@ describe("POST /api/sync/merge (Authenticated Personal Supabase Path)", () => {
     expect(replayData.summary.idempotentReplay).toBe(true);
     expect(mockState.writes).toHaveLength(0);
   });
+
+  it("preserves customized cloud preferences when a fresh device signs in with untouched defaults", async () => {
+    mockState.cloudRows.users = {
+      id: "user-uuid-1",
+      email: "fatkhul@barcell.dev",
+      display_name: "Fatkhul Cloud Pro",
+      arg_separator: ",",
+      os_keymap: "win",
+      theme: "dark",
+      audio_enabled: true,
+      reduced_motion: true,
+      preferences_updated_at: "2026-12-08T10:00:00+00:00",
+    };
+
+    const freshPayload = {
+      clientSyncId: "sync-fresh-device-prefs-001",
+      bundle: {
+        progress: {},
+        workbooks: {},
+        drillItems: {},
+        dojoRecords: {},
+        activityLog: {},
+        preferences: {
+          argSeparator: ";" as const,
+          osKeymap: "mac" as const,
+          theme: "light" as const,
+          audioEnabled: false,
+          reducedMotion: false,
+          displayName: "Fatkhul Barri",
+          // No updatedAt -> untouched fresh-device defaults
+        },
+      },
+    };
+
+    const res = await postSyncMerge(
+      new Request("http://localhost/api/sync/merge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(freshPayload),
+      })
+    );
+    expect(res.status).toBe(200);
+    const data = await res.json();
+    expect(data.merged.preferences).toEqual({
+      argSeparator: ",",
+      osKeymap: "win",
+      theme: "dark",
+      audioEnabled: true,
+      reducedMotion: true,
+      displayName: "Fatkhul Cloud Pro",
+      updatedAt: "2026-12-08T10:00:00.000Z",
+    });
+
+    const userUpsert = mockState.writes.find(
+      (w) => w.table === "users" && w.op === "upsert"
+    );
+    expect(userUpsert?.payload).toMatchObject({
+      display_name: "Fatkhul Cloud Pro",
+      arg_separator: ",",
+      os_keymap: "win",
+      theme: "dark",
+      audio_enabled: true,
+      reduced_motion: true,
+      preferences_updated_at: "2026-12-08T10:00:00.000Z",
+    });
+  });
+
+  it("updates cloud preferences only when local preferences.updatedAt is strictly newer than cloud", async () => {
+    mockState.cloudRows.users = {
+      id: "user-uuid-1",
+      email: "fatkhul@barcell.dev",
+      display_name: "Fatkhul Cloud",
+      arg_separator: ",",
+      os_keymap: "win",
+      theme: "dark",
+      audio_enabled: true,
+      reduced_motion: false,
+      preferences_updated_at: "2026-12-08T10:00:00Z",
+    };
+
+    // 1. Older local edit -> cloud wins
+    const olderRes = await postSyncMerge(
+      new Request("http://localhost/api/sync/merge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          clientSyncId: "sync-older-local-prefs",
+          bundle: {
+            progress: {},
+            workbooks: {},
+            drillItems: {},
+            dojoRecords: {},
+            activityLog: {},
+            preferences: {
+              argSeparator: ";",
+              osKeymap: "mac",
+              theme: "light",
+              audioEnabled: false,
+              reducedMotion: false,
+              displayName: "Older Local",
+              updatedAt: "2026-12-07T10:00:00Z",
+            },
+          },
+        }),
+      })
+    );
+    expect(olderRes.status).toBe(200);
+    const olderData = await olderRes.json();
+    expect(olderData.merged.preferences.displayName).toBe("Fatkhul Cloud");
+    expect(olderData.merged.preferences.theme).toBe("dark");
+    expect(olderData.merged.preferences.updatedAt).toBe("2026-12-08T10:00:00.000Z");
+
+    // 2. Newer local edit -> local wins and updates preferences_updated_at in DB
+    mockState.writes = [];
+    const newerRes = await postSyncMerge(
+      new Request("http://localhost/api/sync/merge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          clientSyncId: "sync-newer-local-prefs",
+          bundle: {
+            progress: {},
+            workbooks: {},
+            drillItems: {},
+            dojoRecords: {},
+            activityLog: {},
+            preferences: {
+              argSeparator: ";",
+              osKeymap: "mac",
+              theme: "system",
+              audioEnabled: false,
+              reducedMotion: true,
+              displayName: "Newer Local",
+              updatedAt: "2026-12-09T14:30:00+07:00",
+            },
+          },
+        }),
+      })
+    );
+    expect(newerRes.status).toBe(200);
+    const newerData = await newerRes.json();
+    expect(newerData.merged.preferences).toEqual({
+      argSeparator: ";",
+      osKeymap: "mac",
+      theme: "system",
+      audioEnabled: false,
+      reducedMotion: true,
+      displayName: "Newer Local",
+      updatedAt: "2026-12-09T07:30:00.000Z",
+    });
+
+    const userUpsert = mockState.writes.find(
+      (w) => w.table === "users" && w.op === "upsert"
+    );
+    expect(userUpsert?.payload).toMatchObject({
+      display_name: "Newer Local",
+      theme: "system",
+      reduced_motion: true,
+      preferences_updated_at: "2026-12-09T07:30:00.000Z",
+    });
+  });
+
+  it("stores preferences_updated_at as null for brand-new fresh-device users and rejects invalid preference timestamps with 400", async () => {
+    mockState.cloudRows.users = null;
+
+    const brandNewRes = await postSyncMerge(
+      new Request("http://localhost/api/sync/merge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          clientSyncId: "sync-brand-new-fresh-user",
+          bundle: {
+            progress: {},
+            workbooks: {},
+            drillItems: {},
+            dojoRecords: {},
+            activityLog: {},
+            preferences: {
+              argSeparator: ";",
+              osKeymap: "mac",
+              theme: "light",
+              audioEnabled: false,
+              reducedMotion: false,
+              displayName: "Fatkhul Barri",
+            },
+          },
+        }),
+      })
+    );
+    expect(brandNewRes.status).toBe(200);
+    const userUpsert = mockState.writes.find(
+      (w) => w.table === "users" && w.op === "upsert"
+    );
+    expect(userUpsert?.payload).toMatchObject({
+      preferences_updated_at: null,
+    });
+
+    const invalidTsRes = await postSyncMerge(
+      new Request("http://localhost/api/sync/merge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          clientSyncId: "sync-invalid-prefs-ts",
+          bundle: {
+            progress: {},
+            workbooks: {},
+            drillItems: {},
+            dojoRecords: {},
+            activityLog: {},
+            preferences: {
+              argSeparator: ";",
+              osKeymap: "mac",
+              theme: "light",
+              audioEnabled: false,
+              reducedMotion: false,
+              displayName: "Fatkhul Barri",
+              updatedAt: "12345",
+            },
+          },
+        }),
+      })
+    );
+    expect(invalidTsRes.status).toBe(400);
+  });
 });
