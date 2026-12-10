@@ -16,6 +16,7 @@ import {
   Lightbulb,
   Microscope,
   ShieldCheck,
+  Sparkles,
   Stethoscope,
   TableProperties,
   Zap,
@@ -30,6 +31,8 @@ import {
   SpotlightCard,
   type JourneyNodeItem,
 } from "@/components/motion/MotionPrimitives";
+import { getMissionHref, getStarterMissionForTier } from "@/data/curriculum";
+import { ALL_CURATED_CASE_IDS } from "@/data/mission-branches";
 import { canonicalToLocalized } from "@/lib/engine/regional-lexer";
 import { useBarcellStore } from "@/lib/storage/store";
 import { cn } from "@/lib/utils";
@@ -190,8 +193,16 @@ const JOURNEY_ITEMS: JourneyNodeItem[] = [
 ];
 
 export function HomeExperience() {
-  const { preferences } = useBarcellStore();
+  const { preferences, learnerProfile, setTierPickerOpen } = useBarcellStore();
   const sep = preferences.argSeparator;
+  const starterForSelectedTier = getStarterMissionForTier(learnerProfile.selectedTier);
+  const starterHref = getMissionHref(starterForSelectedTier, learnerProfile.preferredMode);
+  const tierLabelShort =
+    learnerProfile.selectedTier === 0
+      ? "Tier 0 (Pemula Nol)"
+      : learnerProfile.selectedTier === 5
+        ? "Tier 5 (Professional)"
+        : `Tier ${learnerProfile.selectedTier}`;
   const [heroChallenge, setHeroChallenge] = useState<{ solved: boolean; typing: boolean }>({
     solved: false,
     typing: false,
@@ -244,19 +255,31 @@ export function HomeExperience() {
 
             <div className="mt-6 flex flex-wrap items-center gap-3">
               <Link
-                href="/learn/0/t0-anatomi-sel-aritmatika"
+                href={starterHref}
                 className="inline-flex items-center gap-2 rounded-xl bg-[var(--color-primary)] px-5 py-3 text-sm font-bold text-[var(--color-on-primary)] shadow-sm transition-opacity hover:opacity-95"
               >
-                <span>Mulai dari Tier 0 (Nol)</span>
+                <span>
+                  Mulai {tierLabelShort} (
+                  {learnerProfile.preferredMode === "challenge" ? "Challenge" : "Tutorial"})
+                </span>
                 <ArrowRight className="h-4 w-4" aria-hidden="true" />
               </Link>
 
-              <Link
-                href="/placement"
+              <button
+                type="button"
+                onClick={() => setTierPickerOpen(true)}
                 className="inline-flex items-center gap-2 rounded-xl bg-[var(--color-accent)] px-5 py-3 text-sm font-bold text-[var(--color-on-accent)] shadow-sm transition-opacity hover:opacity-95"
               >
-                <Compass className="h-4 w-4" aria-hidden="true" />
-                <span>Tes Placement 3 Menit</span>
+                <Sparkles className="h-4 w-4" aria-hidden="true" />
+                <span>Pilih Level Tier Excel</span>
+              </button>
+
+              <Link
+                href="/placement"
+                className="inline-flex items-center gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] px-4 py-3 text-sm font-semibold text-[var(--color-foreground)] hover:border-[var(--color-primary)]"
+              >
+                <Compass className="h-4 w-4 text-[var(--color-primary)]" aria-hidden="true" />
+                <span>Tes Placement</span>
               </Link>
 
               <Link
@@ -272,9 +295,9 @@ export function HomeExperience() {
             <div className="mt-7 grid grid-cols-3 gap-3 border-t border-[var(--color-border)] pt-5">
               <div>
                 <div className="text-xl font-bold text-[var(--color-foreground)]">
-                  <AnimatedCounter value={29} suffix=" Misi" />
+                  <AnimatedCounter value={ALL_CURATED_CASE_IDS.length} suffix=" Kasus" />
                 </div>
-                <div className="text-xs text-[var(--color-muted-foreground)]">Tier 0 Nol → Tier 5 Pro</div>
+                <div className="text-xs text-[var(--color-muted-foreground)]">29 Subbab × 3 Cabang</div>
               </div>
               <div>
                 <div className="text-xl font-bold text-[var(--color-foreground)]">
@@ -397,7 +420,7 @@ export function HomeExperience() {
                 href="/tracks"
                 className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] px-3.5 py-2 text-xs font-bold text-[var(--color-foreground)] hover:border-[var(--color-primary)]"
               >
-                <span>Lihat Seluruh 29 Misi</span>
+                <span>Lihat Seluruh 87 Kasus (29 Subbab)</span>
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
               </Link>
             </div>
@@ -406,6 +429,7 @@ export function HomeExperience() {
           <ScrollJourneyTimeline
             items={JOURNEY_ITEMS.map((it) => ({
               ...it,
+              href: `${it.href}?mode=${learnerProfile.preferredMode}`,
               excelFormula: canonicalToLocalized(it.excelFormula, sep),
             }))}
           />

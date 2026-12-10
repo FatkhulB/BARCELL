@@ -3,15 +3,16 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { ArrowRight, CheckCircle2, Compass, RotateCcw, XCircle } from "lucide-react";
+import { getMissionHref, getStarterMissionForTier } from "@/data/curriculum";
 import { PLACEMENT_QUESTIONS } from "@/data/bootcamp-labs";
 import { SkillRadarChart } from "@/components/charts/SkillRadarChart";
-import type { SkillAxis } from "@/lib/engine/types";
+import type { SkillAxis, SkillTierLevel } from "@/lib/engine/types";
 import { useBarcellStore } from "@/lib/storage/store";
 import { playTactileSound } from "@/lib/audio";
 import { cn } from "@/lib/utils";
 
 export default function PlacementPage() {
-  const { preferences, recordPlacementBonus } = useBarcellStore();
+  const { preferences, learnerProfile, recordPlacementBonus, updateLearnerProfile } = useBarcellStore();
   const [idx, setIdx] = useState(0);
   const [selected, setSelected] = useState<number | null>(null);
   const [answers, setAnswers] = useState<Array<{ qId: string; correct: boolean; tier: number; axis: SkillAxis }>>([]);
@@ -45,22 +46,45 @@ export default function PlacementPage() {
         if (a.correct) scores[a.axis] = Math.min(90, (scores[a.axis] ?? 20) + 35);
       }
       recordPlacementBonus(scores);
+      const finalCorrect = answers.filter((a) => a.correct).length;
+      const computedTier: SkillTierLevel =
+        finalCorrect >= 8
+          ? 5
+          : finalCorrect >= 7
+            ? 4
+            : finalCorrect >= 5
+              ? 3
+              : finalCorrect >= 3
+                ? 2
+                : finalCorrect >= 2
+                  ? 1
+                  : 0;
+      updateLearnerProfile({
+        onboardingCompleted: true,
+        selectedTier: computedTier,
+      });
       setFinished(true);
     }
   };
 
   const correctCount = answers.filter((a) => a.correct).length;
-  const recommendedTier =
-    correctCount >= 7 ? 4 : correctCount >= 5 ? 3 : correctCount >= 3 ? 2 : 1;
+  const recommendedTier: SkillTierLevel =
+    correctCount >= 8
+      ? 5
+      : correctCount >= 7
+        ? 4
+        : correctCount >= 5
+          ? 3
+          : correctCount >= 3
+            ? 2
+            : correctCount >= 2
+              ? 1
+              : 0;
 
-  const recommendedHref =
-    recommendedTier === 4
-      ? "/learn/4/t4-dynamic-filter-sort"
-      : recommendedTier === 3
-        ? "/learn/3/t3-margin-aging-piutang"
-        : recommendedTier === 2
-          ? "/learn/2/t2-grade-kelulusan-ifs"
-          : "/learn/1/t1-subtotal-ppn";
+  const recommendedHref = getMissionHref(
+    getStarterMissionForTier(recommendedTier),
+    learnerProfile.preferredMode
+  );
 
   const radarPreview: Record<SkillAxis, number> = {
     formulas: 20,

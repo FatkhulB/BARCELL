@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Check, Lock, X } from "lucide-react";
 import { PLAYBOOK_FUNCTIONS } from "@/data/playbook";
 import { formatSyntaxSignature } from "@/lib/engine/regional-lexer";
+import { computeShadowOverlayState } from "@/lib/engine/tutorial-engine";
 import type { ArgSeparator } from "@/lib/engine/types";
 import { cn } from "@/lib/utils";
 
@@ -23,6 +24,8 @@ interface FormulaBarProps {
   onCycleF4: () => void;
   onJumpAddress?: (addr: string) => void;
   inputMode?: "text" | "none";
+  /** Localized target formula shown as translucent Shadow Font layer in Mode Tutorial */
+  shadowFormula?: string | null;
 }
 
 /**
@@ -88,10 +91,28 @@ export function FormulaBar({
   onCycleF4,
   onJumpAddress,
   inputMode = "text",
+  shadowFormula = null,
 }: FormulaBarProps) {
   const [nameBoxInput, setNameBoxInput] = useState<string | null>(null);
   const [selectedAutoIdx, setSelectedAutoIdx] = useState(0);
+  const [inputScrollLeft, setInputScrollLeft] = useState(0);
   const caret = cursorPos ?? draftValue.length;
+
+  const syncScrollLeft = useCallback(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    setInputScrollLeft(el.scrollLeft);
+  }, [inputRef]);
+
+  useEffect(() => {
+    const raf = requestAnimationFrame(syncScrollLeft);
+    return () => cancelAnimationFrame(raf);
+  }, [activeCell, draftValue, syncScrollLeft]);
+
+  const shadowState = useMemo(
+    () => (shadowFormula ? computeShadowOverlayState(draftValue, shadowFormula) : null),
+    [draftValue, shadowFormula]
+  );
 
   // Detect active function prefix at caret for autocomplete (e.g. "=XL" -> XLOOKUP)
   const autocompleteSuggestions = useMemo(() => {
@@ -199,73 +220,136 @@ export function FormulaBar({
         )}
       </div>
 
-      {/* fx Indicator + Monospace Formula Input */}
+      {/* fx Indicator + Monospace Formula Input + Tutorial Shadow Font Layer */}
       <div className="relative flex flex-1 items-center rounded-md border border-[var(--color-input-border)] bg-[var(--color-sheet-surface)] px-2.5 focus-within:border-[var(--color-primary)] focus-within:ring-2 focus-within:ring-[var(--color-ring)]/25">
         <span
           aria-hidden="true"
-          className="tabular-cell mr-2 select-none text-xs font-bold italic text-[var(--color-primary)]"
+          className="tabular-cell mr-2 shrink-0 select-none text-xs font-bold italic text-[var(--color-primary)]"
         >
           fx
         </span>
-        <input
-          ref={inputRef}
-          type="text"
-          inputMode={inputMode}
-          spellCheck={false}
-          autoComplete="off"
-          aria-label={`Formula Bar untuk sel ${activeCell}`}
-          value={draftValue}
-          onFocus={(e) => {
-            onFocusEdit();
-            onCursorChange?.(e.currentTarget.selectionStart ?? e.currentTarget.value.length);
-          }}
-          onSelect={(e) => {
-            onCursorChange?.(e.currentTarget.selectionStart ?? e.currentTarget.value.length);
-          }}
-          onClick={(e) => {
-            onCursorChange?.(e.currentTarget.selectionStart ?? e.currentTarget.value.length);
-          }}
-          onKeyUp={(e) => {
-            onCursorChange?.(e.currentTarget.selectionStart ?? e.currentTarget.value.length);
-          }}
-          onChange={(e) => {
-            onChange(e.target.value, e.target.selectionStart ?? e.target.value.length);
-            setSelectedAutoIdx(0);
-          }}
-          onKeyDown={(e) => {
-            if (autocompleteSuggestions.length > 0) {
-              if (e.key === "ArrowDown") {
-                e.preventDefault();
-                setSelectedAutoIdx((i) => (i + 1) % autocompleteSuggestions.length);
-                return;
+        <div className="relative flex-1 min-w-0">
+          {/* Pixel-aligned Shadow / Ghost Formula Layer synced with horizontal input scroll (Mode Tutorial only) */}
+          {shadowState && (shadowState.status === "empty" || shadowState.status === "matching") && (
+            <div
+              aria-hidden="true"
+              className="tabular-cell pointer-events-none absolute inset-0 flex items-center overflow-hidden text-[13px] font-medium whitespace-pre select-none"
+            >
+              <span
+                className="inline-flex items-center whitespace-pre"
+                style={{
+                  transform: inputScrollLeft > 0 ? `translateX(-${inputScrollLeft}px)` : undefined,
+                }}
+              >
+                {shadowState.status === "empty" ? (
+                  <span className="italic text-[var(--color-primary)]/45">
+                    {shadowState.expectedLocalized}
+                  </span>
+                ) : (
+                  <>
+                    <span className="invisible">{draftValue}</span>
+                    <span className="italic text-[var(--color-primary)]/45">
+                      {shadowState.remainingGhost}
+                    </span>
+                  </>
+                )}
+              </span>
+            </div>
+          )}
+
+          <input
+            ref={inputRef}
+            type="text"
+            inputMode={inputMode}
+            spellCheck={false}
+            autoComplete="off"
+            aria-label={`Formula Bar untuk sel ${activeCell}`}
+            value={draftValue}
+            onScroll={(e) => {
+              setInputScrollLeft(e.currentTarget.scrollLeft);
+            }}
+            onFocus={(e) => {
+              onFocusEdit();
+              onCursorChange?.(e.currentTarget.selectionStart ?? e.currentTarget.value.length);
+              requestAnimationFrame(syncScrollLeft);
+            }}
+            onSelect={(e) => {
+              onCursorChange?.(e.currentTarget.selectionStart ?? e.currentTarget.value.length);
+              setInputScrollLeft(e.currentTarget.scrollLeft);
+            }}
+            onClick={(e) => {
+              onCursorChange?.(e.currentTarget.selectionStart ?? e.currentTarget.value.length);
+              setInputScrollLeft(e.currentTarget.scrollLeft);
+            }}
+            onKeyUp={(e) => {
+              onCursorChange?.(e.currentTarget.selectionStart ?? e.currentTarget.value.length);
+              setInputScrollLeft(e.currentTarget.scrollLeft);
+            }}
+            onChange={(e) => {
+              onChange(e.target.value, e.target.selectionStart ?? e.target.value.length);
+              setSelectedAutoIdx(0);
+              requestAnimationFrame(syncScrollLeft);
+            }}
+            onKeyDown={(e) => {
+              if (autocompleteSuggestions.length > 0) {
+                if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  setSelectedAutoIdx((i) => (i + 1) % autocompleteSuggestions.length);
+                  return;
+                }
+                if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setSelectedAutoIdx(
+                    (i) => (i - 1 + autocompleteSuggestions.length) % autocompleteSuggestions.length
+                  );
+                  return;
+                }
+                if (e.key === "Tab") {
+                  e.preventDefault();
+                  applyAutocomplete(autocompleteSuggestions[selectedAutoIdx].name);
+                  return;
+                }
               }
-              if (e.key === "ArrowUp") {
+              if (e.key === "F4") {
                 e.preventDefault();
-                setSelectedAutoIdx(
-                  (i) => (i - 1 + autocompleteSuggestions.length) % autocompleteSuggestions.length
-                );
-                return;
-              }
-              if (e.key === "Tab") {
+                onCycleF4();
+              } else if (e.key === "Enter") {
                 e.preventDefault();
-                applyAutocomplete(autocompleteSuggestions[selectedAutoIdx].name);
-                return;
+                onCommit();
+              } else if (e.key === "Escape") {
+                e.preventDefault();
+                onCancel();
               }
+            }}
+            placeholder={
+              shadowState
+                ? ""
+                : `Ketik nilai atau rumus (contoh: =SUM(B2:B5), pemisah '${argSeparator}')`
             }
-            if (e.key === "F4") {
-              e.preventDefault();
-              onCycleF4();
-            } else if (e.key === "Enter") {
-              e.preventDefault();
-              onCommit();
-            } else if (e.key === "Escape") {
-              e.preventDefault();
-              onCancel();
-            }
-          }}
-          placeholder={`Ketik nilai atau rumus (contoh: =SUM(B2:B5), pemisah '${argSeparator}')`}
-          className="tabular-cell h-8 w-full bg-transparent text-[13px] font-medium text-[var(--color-foreground)] placeholder:font-sans placeholder:text-xs placeholder:text-[var(--color-muted-foreground)] focus:outline-none"
-        />
+            className="tabular-cell relative z-10 h-8 w-full bg-transparent text-[13px] font-medium text-[var(--color-foreground)] placeholder:font-sans placeholder:text-xs placeholder:text-[var(--color-muted-foreground)] focus:outline-none"
+          />
+        </div>
+
+        {/* Live Shadow Match Status Pill in Mode Tutorial */}
+        {shadowState && (
+          <span
+            aria-hidden="true"
+            className={cn(
+              "tabular-cell ml-2 hidden shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-bold sm:inline-block",
+              shadowState.status === "complete"
+                ? "bg-[var(--color-success)]/15 text-[var(--color-success)]"
+                : shadowState.status === "diverged"
+                  ? "max-w-[220px] truncate bg-[var(--color-warning)]/15 text-[var(--color-warning)]"
+                  : "bg-[var(--color-primary)]/10 text-[var(--color-primary)]"
+            )}
+          >
+            {shadowState.status === "complete"
+              ? "Cocok · Tekan Enter"
+              : shadowState.status === "diverged"
+                ? `Bayangan: ${shadowState.expectedLocalized}`
+                : "Shadow Aktif"}
+          </span>
+        )}
 
         {/* Autocomplete Intellisense Dropdown */}
         {autocompleteSuggestions.length > 0 && (

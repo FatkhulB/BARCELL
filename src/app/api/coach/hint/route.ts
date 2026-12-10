@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getMissionBySlug } from "@/data/curriculum";
+import { getMissionOrBranchBySlug } from "@/data/mission-branches";
 import { validateAntiSpoilerHint } from "@/lib/engine/grader";
 import { localizeEmbeddedFormulas } from "@/lib/engine/regional-lexer";
 
@@ -54,7 +54,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const mission = getMissionBySlug(missionSlug);
+    const mission = getMissionOrBranchBySlug(missionSlug);
     if (!mission) {
       return NextResponse.json({ error: "Misi tidak ditemukan" }, { status: 404 });
     }

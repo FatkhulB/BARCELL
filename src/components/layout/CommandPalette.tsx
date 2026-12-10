@@ -24,7 +24,13 @@ import { useBarcellStore } from "@/lib/storage/store";
 export function CommandPalette() {
   const router = useRouter();
   const { resolvedTheme, setTheme } = useTheme();
-  const { preferences, updatePreferences } = useBarcellStore();
+  const {
+    preferences,
+    learnerProfile,
+    setTierPickerOpen,
+    updateLearnerProfile,
+    updatePreferences,
+  } = useBarcellStore();
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
@@ -91,6 +97,31 @@ export function CommandPalette() {
               heading="Aksi Cepat Bootcamp"
               className="px-2 py-1 text-[11px] font-semibold tracking-wider text-[var(--color-muted-foreground)] uppercase"
             >
+              <Command.Item
+                onSelect={() => {
+                  setOpen(false);
+                  setTierPickerOpen(true);
+                }}
+                className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm text-[var(--color-foreground)] aria-selected:bg-[var(--color-muted)]"
+              >
+                <Sparkles className="h-4 w-4 text-[var(--color-primary)]" />
+                <span>Pilih / Ganti Tier Level Excel Bersama Bari (Saat ini: Tier {learnerProfile.selectedTier})</span>
+              </Command.Item>
+              <Command.Item
+                onSelect={() => {
+                  updateLearnerProfile({
+                    preferredMode: learnerProfile.preferredMode === "tutorial" ? "challenge" : "tutorial",
+                  });
+                  setOpen(false);
+                }}
+                className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm text-[var(--color-foreground)] aria-selected:bg-[var(--color-muted)]"
+              >
+                <Zap className="h-4 w-4 text-[var(--color-accent)]" />
+                <span>
+                  Toggle Mode Belajar (Saat ini:{" "}
+                  {learnerProfile.preferredMode === "tutorial" ? "Mode Tutorial" : "Mode Challenge"})
+                </span>
+              </Command.Item>
               <Command.Item
                 onSelect={() => go("/dashboard")}
                 className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm text-[var(--color-foreground)] aria-selected:bg-[var(--color-muted)]"

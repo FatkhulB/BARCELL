@@ -1,20 +1,23 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
 import { motion } from "framer-motion";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import {
   AlertTriangle,
   ArrowDownToLine,
-  ArrowRight,
   Bot,
   CheckCircle2,
+  Clock,
   Download,
+  Flame,
   GitBranch,
+  GraduationCap,
   Info,
+  Layers,
   Microscope,
   Play,
+  Plus,
   Redo2,
   RotateCcw,
   Sparkles,
@@ -24,6 +27,11 @@ import {
   XCircle,
 } from "lucide-react";
 import { playTactileSound } from "@/lib/audio";
+import {
+  SPILL_BLOCKER_CELLS_BY_MISSION_ID,
+  createDynamicMutatedBranch,
+  getBranchesForMission,
+} from "@/data/mission-branches";
 import {
   cycleF4AtCursor,
   expandRange,
@@ -38,7 +46,19 @@ import {
   localizeEmbeddedFormulas,
   localizeToCanonical,
 } from "@/lib/engine/regional-lexer";
-import type { ArgSeparator, GradeResult, MissionDefinition, WorkbookSnapshot } from "@/lib/engine/types";
+import {
+  buildTutorialPlan,
+  getExpectedLocalizedForCell,
+  maskFormulaSpoilersForChallenge,
+} from "@/lib/engine/tutorial-engine";
+import type {
+  ArgSeparator,
+  GradeResult,
+  MissionBranchVariant,
+  MissionDefinition,
+  StudioLearningMode,
+  WorkbookSnapshot,
+} from "@/lib/engine/types";
 import {
   buildXRaySteps,
   evaluateWorkbook,
@@ -47,13 +67,14 @@ import {
 import { exportWorkbookToXlsx } from "@/lib/engine/xlsx-pipeline";
 import { useBarcellStore } from "@/lib/storage/store";
 import { cn } from "@/lib/utils";
-import { BariCompanionBanner, BariMascot, type BariMood } from "@/components/mascot/BariMascot";
-import { CelebrationBurst } from "@/components/motion/MotionPrimitives";
+import { BariCompanionBanner, type BariMood } from "@/components/mascot/BariMascot";
 import { DeepConceptPanel } from "./DeepConceptPanel";
 import { FormulaBar } from "./FormulaBar";
 import { FormulaXRayDrawer } from "./FormulaXRayDrawer";
 import { MobileSmartFormulaDeck } from "./MobileSmartFormulaDeck";
-import { SpreadsheetGrid } from "./SpreadsheetGrid";
+import { PostCompletionBariModal } from "./PostCompletionBariModal";
+import { SpreadsheetGrid, type TutorialGridGuide } from "./SpreadsheetGrid";
+import { TutorialCellPopup } from "./TutorialCellPopup";
 
 interface SpreadsheetStudioProps {
   mission: MissionDefinition;
@@ -102,7 +123,7 @@ function renderInlineRichText(raw: string, sep: ArgSeparator): React.ReactNode {
 }
 
 export function SpreadsheetStudio({
-  mission,
+  mission: baseMission,
   nextMissionHref,
   nextMissionTitle,
   isMockExam = false,
@@ -113,12 +134,189 @@ export function SpreadsheetStudio({
   const {
     hydrated,
     preferences,
+    learnerProfile,
+    progress,
     workbooks,
     updatePreferences,
+    updateLearnerProfile,
     recordMissionResult,
     saveWorkbookDraft,
   } = useBarcellStore();
   const sep = preferences.argSeparator;
+
+  // Curated branches (Dasar, Variasi, Kompleks) + optional infinite dynamic mutated cases
+  const curatedBranches = useMemo<MissionBranchVariant[]>(() => {
+    if (isMockExam) {
+      return [
+        {
+          branchId: baseMission.id,
+          parentMissionId: baseMission.id,
+          branchIndex: 1,
+          difficultyLabel: "Dasar Subbab",
+          complexityNoteId: "Kasus ujian.",
+          mission: baseMission,
+        },
+      ];
+    }
+    const found = getBranchesForMission(baseMission.id);
+    if (found.length > 0) return found;
+    return [
+      {
+        branchId: baseMission.id,
+        parentMissionId: baseMission.id,
+        branchIndex: 1,
+        difficultyLabel: "Dasar Subbab",
+        complexityNoteId: "Kasus inti subbab.",
+        mission: baseMission,
+      },
+    ];
+  }, [baseMission, isMockExam]);
+
+  const [dynamicBranches, setDynamicBranches] = useState<MissionBranchVariant[]>([]);
+  const [activeBranchIdx, setActiveBranchIdx] = useState(0);
+
+  const allBranches = useMemo(
+    () => [...curatedBranches, ...dynamicBranches],
+    [curatedBranches, dynamicBranches]
+  );
+  const activeBranch = allBranches[activeBranchIdx] ?? curatedBranches[0];
+  const mission = activeBranch.mission;
+
+  // Mode Tutorial vs Mode Challenge state
+  const [studioMode, setStudioMode] = useState<StudioLearningMode>(
+    isMockExam ? "challenge" : "tutorial"
+  );
+  const modeUserExplicitRef = useRef(false);
+  const hydratedProfileSeenRef = useRef(false);
+  const lastProfileUpdatedAtRef = useRef<string | undefined>(learnerProfile.updatedAt);
+  const lastProfilePreferredModeRef = useRef<StudioLearningMode>(learnerProfile.preferredMode);
+  const [challengeSeconds, setChallengeSeconds] = useState(0);
+  const [manualTutorialStepIdx, setManualTutorialStepIdx] = useState<number | null>(null);
+  const prevCompletedCountRef = useRef(0);
+  const prevTutorialActiveRef = useRef(false);
+  const activeTutorialAutofillRef = useRef<{
+    sheetName: string;
+    originCell: string;
+    destCell: string;
+  } | null>(null);
+
+  const syncBranchUrlParam = useCallback((branchNum: number | null) => {
+    if (typeof window === "undefined" || isMockExam) return;
+    const url = new URL(window.location.href);
+    if (branchNum && branchNum > 1) {
+      url.searchParams.set("branch", String(branchNum));
+    } else {
+      url.searchParams.delete("branch");
+    }
+    window.history.replaceState(null, "", `${url.pathname}${url.search}`);
+  }, [isMockExam]);
+
+  const syncModeUrlParam = useCallback((nextMode: StudioLearningMode) => {
+    if (typeof window === "undefined" || isMockExam) return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("mode") !== nextMode) {
+      url.searchParams.set("mode", nextMode);
+      window.history.replaceState(null, "", `${url.pathname}${url.search}`);
+    }
+  }, [isMockExam]);
+
+  // Sync studio mode & initial branch from URL query (?mode=, ?branch=) on base sub-chapter change
+  useEffect(() => {
+    if (isMockExam) {
+      setStudioMode("challenge");
+      setLeftTab("practice");
+      setDynamicBranches([]);
+      setActiveBranchIdx(0);
+      setManualTutorialStepIdx(null);
+      setChallengeSeconds(0);
+      return;
+    }
+
+    setDynamicBranches([]);
+    setManualTutorialStepIdx(null);
+    setChallengeSeconds(0);
+
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      const qBranch = Number.parseInt(params.get("branch") ?? "", 10);
+      if (Number.isInteger(qBranch) && qBranch >= 1 && qBranch <= curatedBranches.length) {
+        setActiveBranchIdx(qBranch - 1);
+      } else {
+        setActiveBranchIdx(0);
+      }
+
+      const qMode = params.get("mode");
+      if (qMode === "tutorial" || qMode === "challenge") {
+        setStudioMode(qMode);
+        modeUserExplicitRef.current = true;
+        return;
+      }
+    } else {
+      setActiveBranchIdx(0);
+    }
+
+    modeUserExplicitRef.current = false;
+  }, [baseMission.id, curatedBranches.length, isMockExam]);
+
+  // Sync preferredMode from store on initial hydration AND when changed explicitly (e.g., via Command Palette)
+  useEffect(() => {
+    if (isMockExam || !hydrated) return;
+
+    if (!hydratedProfileSeenRef.current) {
+      hydratedProfileSeenRef.current = true;
+      lastProfileUpdatedAtRef.current = learnerProfile.updatedAt;
+      lastProfilePreferredModeRef.current = learnerProfile.preferredMode;
+      if (!modeUserExplicitRef.current) {
+        setStudioMode(learnerProfile.preferredMode);
+        syncModeUrlParam(learnerProfile.preferredMode);
+      }
+      return;
+    }
+
+    const profileChangedAfterMount =
+      learnerProfile.updatedAt !== undefined &&
+      learnerProfile.updatedAt !== lastProfileUpdatedAtRef.current;
+    const preferredModeChanged =
+      learnerProfile.preferredMode !== lastProfilePreferredModeRef.current;
+    lastProfileUpdatedAtRef.current = learnerProfile.updatedAt;
+    lastProfilePreferredModeRef.current = learnerProfile.preferredMode;
+
+    if ((profileChangedAfterMount && preferredModeChanged) || !modeUserExplicitRef.current) {
+      if (profileChangedAfterMount && preferredModeChanged) {
+        modeUserExplicitRef.current = true;
+      }
+      setStudioMode(learnerProfile.preferredMode);
+      syncModeUrlParam(learnerProfile.preferredMode);
+      if (learnerProfile.preferredMode === "challenge") {
+        setChallengeSeconds(0);
+      } else {
+        setManualTutorialStepIdx(null);
+      }
+    }
+  }, [
+    hydrated,
+    isMockExam,
+    learnerProfile.preferredMode,
+    learnerProfile.updatedAt,
+    syncModeUrlParam,
+  ]);
+
+  const handleSwitchStudioMode = useCallback(
+    (nextMode: StudioLearningMode) => {
+      if (isMockExam) return;
+      modeUserExplicitRef.current = true;
+      setStudioMode(nextMode);
+      updateLearnerProfile({ preferredMode: nextMode });
+      syncModeUrlParam(nextMode);
+      if (nextMode === "challenge") {
+        setChallengeSeconds(0);
+      } else {
+        setManualTutorialStepIdx(null);
+      }
+      playTactileSound("tick", preferences.audioEnabled);
+    },
+    [isMockExam, preferences.audioEnabled, syncModeUrlParam, updateLearnerProfile]
+  );
 
   const [workbook, setWorkbook] = useState<WorkbookSnapshot>(() =>
     cloneWorkbook(initialSnapshot ?? mission.initialWorkbook)
@@ -129,10 +327,14 @@ export function SpreadsheetStudio({
     (initialSnapshot ?? mission.initialWorkbook).activeSheet
   );
   const [activeCell, setActiveCell] = useState(
-    mission.gradingRules.targetCells[0] ?? "A1"
+    SPILL_BLOCKER_CELLS_BY_MISSION_ID[mission.id]?.[0] ??
+      mission.gradingRules.targetCells[0] ??
+      "A1"
   );
   const [selectionEnd, setSelectionEnd] = useState<string>(
-    mission.gradingRules.targetCells[0] ?? "A1"
+    SPILL_BLOCKER_CELLS_BY_MISSION_ID[mission.id]?.[0] ??
+      mission.gradingRules.targetCells[0] ??
+      "A1"
   );
   const [isEditing, setIsEditing] = useState(false);
   const [editingOrigin, setEditingOrigin] = useState<{ sheet: string; cell: string } | null>(null);
@@ -146,6 +348,15 @@ export function SpreadsheetStudio({
   const [revision, setRevision] = useState(0);
   const [gradeResult, setGradeResult] = useState<GradeResult | null>(null);
   const [showCelebration, setShowCelebration] = useState(false);
+
+  // Live Challenge Timer (only ticks in Mode Challenge while not passed yet)
+  useEffect(() => {
+    if (isMockExam || studioMode !== "challenge" || gradeResult?.passed) return;
+    const id = setInterval(() => {
+      setChallengeSeconds((s) => s + 1);
+    }, 1000);
+    return () => clearInterval(id);
+  }, [gradeResult?.passed, isMockExam, mission.id, studioMode]);
   const [osKeyboardOpen, setOsKeyboardOpen] = useState(false);
   const [mobileBriefExpanded, setMobileBriefExpanded] = useState(false);
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
@@ -178,14 +389,17 @@ export function SpreadsheetStudio({
     return () => mq.removeEventListener("change", sync);
   }, []);
 
-  // Reset studio state only when switching to a different mission (never on live draft callbacks)
+  // Reset studio state only when switching to a different mission/branch (never on live draft callbacks)
   useEffect(() => {
     const fresh = cloneWorkbook(initialSnapshotRef.current ?? mission.initialWorkbook);
     setWorkbook(fresh);
     setUndoStack([]);
     setRedoStack([]);
     setActiveSheet(fresh.activeSheet);
-    const firstTarget = mission.gradingRules.targetCells[0] ?? "A1";
+    const firstTarget =
+      SPILL_BLOCKER_CELLS_BY_MISSION_ID[mission.id]?.[0] ??
+      mission.gradingRules.targetCells[0] ??
+      "A1";
     setActiveCell(firstTarget);
     setSelectionEnd(firstTarget);
     setIsEditing(false);
@@ -195,6 +409,9 @@ export function SpreadsheetStudio({
     setSenseiStage(0);
     setSenseiHints([]);
     setClinicAnswerIdx(null);
+    setManualTutorialStepIdx(null);
+    setChallengeSeconds(0);
+    prevCompletedCountRef.current = 0;
     restoredMissionIdRef.current = null;
     userMutatedRef.current = false;
     setRevision((r) => r + 1);
@@ -417,11 +634,12 @@ export function SpreadsheetStudio({
   }, [beginEditing, cursorPos, draftValue, isMobileViewport, osKeyboardOpen, preferences.audioEnabled]);
 
   const handleFillRange = useCallback(
-    (originAddr: string, destAddr: string) => {
+    (originAddr: string, destAddr: string, targetSheetName?: string) => {
+      const sheetToFill = targetSheetName ?? activeSheet;
       const origin = parseCellAddress(originAddr);
       const dest = parseCellAddress(destAddr);
       if (!origin || !dest) return;
-      const rawSheet = workbook.sheets.find((s) => s.name === activeSheet);
+      const rawSheet = workbook.sheets.find((s) => s.name === sheetToFill);
       const originRaw = rawSheet?.cells[originAddr]?.raw;
       if (originRaw === null || originRaw === undefined) return;
 
@@ -431,7 +649,7 @@ export function SpreadsheetStudio({
       const maxC = Math.max(origin.col, dest.col);
 
       pushWorkbookMutation((wb) => {
-        const s = wb.sheets.find((x) => x.name === activeSheet);
+        const s = wb.sheets.find((x) => x.name === sheetToFill);
         if (!s) return;
         for (let r = minR; r <= maxR; r++) {
           for (let c = minC; c <= maxC; c++) {
@@ -446,6 +664,10 @@ export function SpreadsheetStudio({
         }
       });
 
+      if (sheetToFill !== activeSheet) {
+        setActiveSheet(sheetToFill);
+      }
+      setActiveCell(originAddr);
       setSelectionEnd(destAddr);
       playTactileSound("step_pass", preferences.audioEnabled);
       setLiveAnnouncement(`Autofill dari ${originAddr} hingga ${destAddr} selesai.`);
@@ -632,8 +854,15 @@ export function SpreadsheetStudio({
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d") {
         e.preventDefault();
+        const tutAuto = activeTutorialAutofillRef.current;
         if (selectionEnd !== activeCell) {
           handleFillRange(activeCell, selectionEnd);
+        } else if (
+          tutAuto &&
+          tutAuto.sheetName === activeSheet &&
+          tutAuto.originCell === activeCell
+        ) {
+          handleFillRange(tutAuto.originCell, tutAuto.destCell, tutAuto.sheetName);
         } else {
           handleDoubleClickFillHandle(activeCell);
         }
@@ -749,6 +978,241 @@ export function SpreadsheetStudio({
     });
   }, [evaluated.sheets, mission]);
 
+  // Mode Tutorial: full cell-by-cell walkthrough plan + Shadow Font map + Autofill highlights
+  const isTutorialActive = !isMockExam && studioMode === "tutorial";
+
+  const tutorialPlan = useMemo(() => {
+    if (!isTutorialActive) return [];
+    return buildTutorialPlan(mission, workbook, evaluated, sep);
+  }, [evaluated, isTutorialActive, mission, sep, workbook]);
+
+  const completedTutorialCount = useMemo(
+    () => tutorialPlan.filter((s) => s.isCompleted).length,
+    [tutorialPlan]
+  );
+
+  // Auto-advance Bari popup AND smoothly focus the next pending target cell whenever a tutorial step completes
+  useEffect(() => {
+    if (!isTutorialActive) {
+      prevTutorialActiveRef.current = false;
+      prevCompletedCountRef.current = 0;
+      return;
+    }
+    // Sync baseline on false -> true activation (initial mount or Challenge -> Tutorial toggle)
+    // so switching onto a partially solved sheet never fires a spurious step_pass chime.
+    if (!prevTutorialActiveRef.current) {
+      prevTutorialActiveRef.current = true;
+      prevCompletedCountRef.current = completedTutorialCount;
+      return;
+    }
+    if (userMutatedRef.current && completedTutorialCount > prevCompletedCountRef.current) {
+      setManualTutorialStepIdx(null);
+      playTactileSound("step_pass", preferences.audioEnabled);
+      const nextPending = tutorialPlan.find((s) => !s.isCompleted);
+      if (nextPending) {
+        if (activeSheet !== nextPending.sheetName) {
+          setActiveSheet(nextPending.sheetName);
+        }
+        setActiveCell(nextPending.targetCell);
+        setSelectionEnd(nextPending.targetCell);
+      }
+    }
+    prevCompletedCountRef.current = completedTutorialCount;
+  }, [activeSheet, completedTutorialCount, isTutorialActive, preferences.audioEnabled, tutorialPlan]);
+
+  const activeTutorialStepIdx = useMemo(() => {
+    if (tutorialPlan.length === 0) return 0;
+    if (manualTutorialStepIdx !== null) {
+      return Math.max(0, Math.min(manualTutorialStepIdx, tutorialPlan.length - 1));
+    }
+    const firstPending = tutorialPlan.findIndex((s) => !s.isCompleted);
+    return firstPending >= 0 ? firstPending : tutorialPlan.length - 1;
+  }, [manualTutorialStepIdx, tutorialPlan]);
+
+  const activeTutorialStep = tutorialPlan[activeTutorialStepIdx] ?? null;
+
+  // Keep focus on activeTutorialStep.targetCell when committing in Mode Tutorial so a typo/incomplete
+  // formula doesn't whiplash the cursor away, while a valid formula cleanly auto-advances via effect.
+  const handleCommitFromEditor = useCallback(() => {
+    const editedSheet = editingOrigin?.sheet ?? activeSheet;
+    const editedCell = editingOrigin?.cell ?? activeCell;
+    const stayingOnTutorialTarget =
+      isTutorialActive &&
+      activeTutorialStep !== null &&
+      editedSheet === activeTutorialStep.sheetName &&
+      editedCell === activeTutorialStep.targetCell;
+    commitDraft(stayingOnTutorialTarget ? undefined : "down");
+  }, [
+    activeCell,
+    activeSheet,
+    activeTutorialStep,
+    commitDraft,
+    editingOrigin,
+    isTutorialActive,
+  ]);
+
+  // Keep Ctrl+D / Fill Down aware of vertical, horizontal, & 2D tutorial autofill ranges
+  useEffect(() => {
+    if (isTutorialActive && activeTutorialStep?.kind === "autofill" && activeTutorialStep.autofillRange) {
+      const destCell = activeTutorialStep.autofillRange.split(":")[1] ?? activeTutorialStep.targetCell;
+      activeTutorialAutofillRef.current = {
+        sheetName: activeTutorialStep.sheetName,
+        originCell: activeTutorialStep.targetCell,
+        destCell,
+      };
+    } else {
+      activeTutorialAutofillRef.current = null;
+    }
+  }, [activeTutorialStep, isTutorialActive]);
+
+  // Build Shadow Font map & Autofill visual guide for SpreadsheetGrid (strictly Mode Tutorial only!)
+  const tutorialGridGuide = useMemo<TutorialGridGuide | null>(() => {
+    if (!isTutorialActive || !activeTutorialStep) return null;
+    const targetSheet = mission.gradingRules.sheet ?? mission.initialWorkbook.activeSheet;
+    if (activeSheet !== targetSheet) return null;
+
+    const shadowByCell: Record<string, string> = {};
+    for (const [cellAddr, canon] of Object.entries(mission.gradingRules.expectedFormulasCanonical)) {
+      shadowByCell[cellAddr] = canonicalToLocalized(canon, sep);
+    }
+
+    const autofillCells =
+      activeTutorialStep.kind === "autofill" && activeTutorialStep.autofillRange
+        ? new Set(expandRange(activeTutorialStep.autofillRange))
+        : undefined;
+
+    return {
+      activeTargetCell: activeTutorialStep.targetCell,
+      kind: activeTutorialStep.kind,
+      shadowByCell,
+      autofillCells,
+    };
+  }, [activeSheet, activeTutorialStep, isTutorialActive, mission, sep]);
+
+  // Formula Bar Shadow Font (strictly Mode Tutorial only!)
+  const formulaBarShadow = useMemo(() => {
+    if (!isTutorialActive) return null;
+    const editSheet = editingOrigin?.sheet ?? activeSheet;
+    const editCell = editingOrigin?.cell ?? activeCell;
+    return getExpectedLocalizedForCell(mission, editSheet, editCell, sep);
+  }, [activeCell, activeSheet, editingOrigin, isTutorialActive, mission, sep]);
+
+  // Next branch preview & handler for PostCompletionBariModal ("Masih mau belajar materi ini?")
+  const nextBranchPreview = useMemo(() => {
+    if (activeBranchIdx + 1 < curatedBranches.length) {
+      const nextBr = curatedBranches[activeBranchIdx + 1];
+      return {
+        label: `Kasus ${nextBr.branchIndex}/${curatedBranches.length} · ${nextBr.difficultyLabel}`,
+        title: nextBr.mission.titleId,
+        complexityNoteId: nextBr.complexityNoteId,
+        isDynamic: false,
+      };
+    }
+    if (activeBranchIdx + 1 < allBranches.length) {
+      const existingDyn = allBranches[activeBranchIdx + 1];
+      return {
+        label: `Latihan Dinamis #${existingDyn.branchIndex} · Angka Baru`,
+        title: existingDyn.mission.titleId,
+        complexityNoteId: existingDyn.complexityNoteId,
+        isDynamic: true,
+      };
+    }
+    const nextDynNum = allBranches.length + 1;
+    return {
+      label: `Latihan Dinamis #${nextDynNum} · Angka Baru`,
+      title: `${baseMission.titleId} (Variasi Acak #${nextDynNum})`,
+      complexityNoteId:
+        "Seluruh 3 cabang utama sudah dituntaskan! Barcell akan membuat dataset angka bisnis baru terverifikasi agar refleks rumusmu makin kokoh.",
+      isDynamic: true,
+    };
+  }, [activeBranchIdx, allBranches, baseMission.titleId, curatedBranches]);
+
+  const handleContinueSameTopic = useCallback(
+    (chosenMode: StudioLearningMode) => {
+      modeUserExplicitRef.current = true;
+      setStudioMode(chosenMode);
+      updateLearnerProfile({ preferredMode: chosenMode });
+      syncModeUrlParam(chosenMode);
+      setShowCelebration(false);
+
+      if (activeBranchIdx + 1 < allBranches.length) {
+        const nextIdx = activeBranchIdx + 1;
+        setActiveBranchIdx(nextIdx);
+        syncBranchUrlParam(nextIdx < curatedBranches.length ? nextIdx + 1 : null);
+      } else {
+        const nextDynIdx = allBranches.length + 1;
+        const created = createDynamicMutatedBranch(baseMission, nextDynIdx);
+        setDynamicBranches((prev) => [...prev, created]);
+        setActiveBranchIdx(allBranches.length);
+        syncBranchUrlParam(null);
+      }
+      playTactileSound("step_pass", preferences.audioEnabled);
+    },
+    [
+      activeBranchIdx,
+      allBranches.length,
+      baseMission,
+      curatedBranches.length,
+      preferences.audioEnabled,
+      syncBranchUrlParam,
+      syncModeUrlParam,
+      updateLearnerProfile,
+    ]
+  );
+
+  const handleSpawnDynamicBranch = useCallback(() => {
+    const nextDynIdx = allBranches.length + 1;
+    const created = createDynamicMutatedBranch(baseMission, nextDynIdx);
+    setDynamicBranches((prev) => [...prev, created]);
+    setActiveBranchIdx(allBranches.length);
+    syncBranchUrlParam(null);
+    playTactileSound("tick", preferences.audioEnabled);
+  }, [allBranches.length, baseMission, preferences.audioEnabled, syncBranchUrlParam]);
+
+  const handleRetryInChallenge = useCallback(() => {
+    modeUserExplicitRef.current = true;
+    setStudioMode("challenge");
+    updateLearnerProfile({ preferredMode: "challenge" });
+    syncModeUrlParam("challenge");
+    const resetWb = cloneWorkbook(mission.initialWorkbook);
+    setWorkbook(resetWb);
+    setUndoStack([]);
+    setRedoStack([]);
+    setIsEditing(false);
+    setEditingOrigin(null);
+    setGradeResult(null);
+    setShowCelebration(false);
+    setChallengeSeconds(0);
+    setRevision((r) => r + 1);
+    persistWorkbookSnapshot(resetWb);
+    playTactileSound("tick", preferences.audioEnabled);
+  }, [
+    mission.initialWorkbook,
+    persistWorkbookSnapshot,
+    preferences.audioEnabled,
+    syncModeUrlParam,
+    updateLearnerProfile,
+  ]);
+
+  const handleClearTutorialCell = useCallback(
+    (sheetName: string, cellAddr: string) => {
+      if (activeSheet !== sheetName) setActiveSheet(sheetName);
+      setActiveCell(cellAddr);
+      setSelectionEnd(cellAddr);
+      pushWorkbookMutation((wb) => {
+        const s = wb.sheets.find((x) => x.name === sheetName);
+        if (s && s.cells[cellAddr]) {
+          s.cells[cellAddr] = { ...s.cells[cellAddr], raw: null };
+        }
+      });
+      setDraftValue("");
+      setCursorPos(0);
+      playTactileSound("step_pass", preferences.audioEnabled);
+      setLiveAnnouncement(`Sel penghalang ${cellAddr} berhasil dikosongkan.`);
+    },
+    [activeSheet, preferences.audioEnabled, pushWorkbookMutation]
+  );
+
   const bariState = useMemo<{ mood: BariMood; message: string }>(() => {
     if (gradeResult) {
       if (gradeResult.stars === 3) {
@@ -765,7 +1229,11 @@ export function SpreadsheetStudio({
       }
       return {
         mood: "encouraging",
-        message: "Belum lolos — tenang, salah di sini gratis! Cek AST Diagnostics atau klik Bedah Materi & Matematika.",
+        message: isMockExam
+          ? "Belum lolos — cek AST Diagnostics di bawah untuk melihat dimensi yang masih perlu diperbaiki."
+          : studioMode === "challenge"
+            ? "Belum lolos — tenang, salah di sini gratis! Cek AST Diagnostics atau klik Bedah Konsep & Matematika."
+            : "Belum lolos — tenang, salah di sini gratis! Cek AST Diagnostics atau klik Bedah Materi & Matematika.",
       };
     }
     if (xrayOpen || senseiOpen) {
@@ -781,13 +1249,19 @@ export function SpreadsheetStudio({
       };
     }
     return {
-      mood: "idle",
+      mood: studioMode === "challenge" ? "streak_fire" : "idle",
       message:
-        mission.tier === 0
-          ? "Baru mulai dari nol? Baca tab 'Bedah Materi & Matematika' dulu supaya paham logikanya sebelum mengetik!"
-          : "Klik target sel di grid, ketik '=', lalu tekan Periksa untuk uji AST 5 Dimensi.",
+        studioMode === "challenge"
+          ? "Mode Challenge Mandiri aktif! Tidak ada pop-up bayangan rumus — buktikan penguasaanmu untuk meraih ★3 murni!"
+          : activeTutorialStep
+            ? `Mode Tutorial aktif! Ikuti pop-up Bari langsung di sel ${activeTutorialStep.targetCell} (Kolom ${activeTutorialStep.colLabel}, Baris ${activeTutorialStep.rowNumber}) dan ketik mengikuti bayangan rumus.`
+            : "Klik target sel di grid, ketik '=', lalu tekan Periksa untuk uji AST 5 Dimensi.",
     };
-  }, [gradeResult, isEditing, mission.tier, senseiOpen, xrayOpen]);
+  }, [activeTutorialStep, gradeResult, isEditing, isMockExam, senseiOpen, studioMode, xrayOpen]);
+
+  const effectiveLeftTab: "practice" | "theory" = isMockExam ? "practice" : leftTab;
+  const isChallengeSpoilerShield =
+    !isMockExam && studioMode === "challenge" && !gradeResult?.passed;
 
   // Left panel content (reused on desktop resizable split & mobile collapsible panel)
   const leftBriefContent = (
@@ -796,51 +1270,67 @@ export function SpreadsheetStudio({
       tabIndex={-1}
       className="flex h-full flex-col overflow-y-auto bg-[var(--color-card)] p-4 outline-none"
     >
-      {/* Studio Left Pane Tab Switcher (Misi vs Bedah Materi & Matematika) */}
-      <div
-        role="tablist"
-        aria-label="Panel Materi dan Latihan"
-        className="mb-3 grid grid-cols-2 gap-1 rounded-xl border border-[var(--color-border)] bg-[var(--color-muted)]/60 p-1"
-      >
-        {(
-          [
-            { id: "practice", label: "Misi & Latihan" },
-            { id: "theory", label: "Materi & Matematika" },
-          ] as const
-        ).map((tabItem) => {
-          const active = leftTab === tabItem.id;
-          return (
-            <button
-              key={tabItem.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => setLeftTab(tabItem.id)}
-              className={cn(
-                "relative rounded-lg px-2.5 py-1.5 text-xs font-bold transition-colors",
-                active
-                  ? "text-[var(--color-on-primary)]"
-                  : "text-[var(--color-muted-foreground)] hover:text-[var(--color-foreground)]"
-              )}
-            >
-              {active && (
-                <motion.span
-                  layoutId="studio-left-tab"
-                  transition={{ type: "spring", stiffness: 360, damping: 30 }}
-                  className="absolute inset-0 rounded-lg bg-[var(--color-primary)]"
-                />
-              )}
-              <span className="relative z-10">{tabItem.label}</span>
-            </button>
-          );
-        })}
-      </div>
+      {/* Studio Left Pane Tab Switcher (Misi vs Bedah Materi & Matematika — hidden during Mock Exam) */}
+      {!isMockExam && (
+        <div
+          role="tablist"
+          aria-label="Panel Materi dan Latihan"
+          className="mb-3 grid grid-cols-2 gap-1 rounded-xl border border-[var(--color-border)] bg-[var(--color-muted)]/60 p-1"
+        >
+          {(
+            [
+              { id: "practice", label: "Misi & Latihan" },
+              { id: "theory", label: "Materi & Matematika" },
+            ] as const
+          ).map((tabItem) => {
+            const active = effectiveLeftTab === tabItem.id;
+            return (
+              <button
+                key={tabItem.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setLeftTab(tabItem.id)}
+                className={cn(
+                  "relative rounded-lg px-2.5 py-1.5 text-xs font-bold transition-colors",
+                  active
+                    ? "text-[var(--color-on-primary)]"
+                    : "text-[var(--color-muted-foreground)] hover:text-[var(--color-foreground)]"
+                )}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="studio-left-tab"
+                    transition={{ type: "spring", stiffness: 360, damping: 30 }}
+                    className="absolute inset-0 rounded-lg bg-[var(--color-primary)]"
+                  />
+                )}
+                <span className="relative z-10">{tabItem.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Mission Header */}
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-1.5">
         <span className="tabular-cell rounded-full bg-[var(--color-primary)]/12 px-2.5 py-0.5 text-xs font-bold text-[var(--color-primary)]">
           Tier {mission.tier} · {mission.moduleCode}
         </span>
+        {!isMockExam && (
+          <span
+            className={cn(
+              "rounded-full px-2 py-0.5 text-[11px] font-bold",
+              activeBranch.branchIndex === 3
+                ? "bg-[var(--color-accent)]/15 text-[var(--color-accent)]"
+                : activeBranch.isDynamic
+                  ? "bg-[var(--color-ref-3)]/15 text-[var(--color-ref-3)]"
+                  : "bg-[var(--color-muted)] text-[var(--color-foreground)]"
+            )}
+          >
+            {activeBranch.difficultyLabel}
+          </span>
+        )}
         {mission.mode === "clinic" && (
           <span className="inline-flex items-center gap-1 rounded-full bg-[var(--color-destructive)]/12 px-2.5 py-0.5 text-xs font-bold text-[var(--color-destructive)]">
             <Stethoscope className="h-3 w-3" />
@@ -855,23 +1345,97 @@ export function SpreadsheetStudio({
         )}
       </div>
 
+      {/* Sub-Chapter Branching Cases Strip (Dasar -> Variasi -> Kompleks -> Acak) */}
+      {!isMockExam && curatedBranches.length > 1 && (
+        <div className="mt-2.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-background)] p-2">
+          <div className="flex items-center justify-between gap-1 text-[10px] font-bold tracking-wider text-[var(--color-muted-foreground)] uppercase">
+            <span className="inline-flex items-center gap-1">
+              <Layers className="h-3 w-3 text-[var(--color-primary)]" aria-hidden="true" />
+              <span>Cabang Soal Subbab Ini</span>
+            </span>
+            <span className="tabular-cell text-[var(--color-primary)]">
+              Kasus #{activeBranch.branchIndex}
+            </span>
+          </div>
+          <div className="mt-1.5 flex flex-wrap gap-1">
+            {allBranches.map((br, idx) => {
+              const isSelected = idx === activeBranchIdx;
+              const bestSt = progress[br.mission.id]?.bestStars ?? 0;
+              return (
+                <button
+                  key={br.branchId}
+                  type="button"
+                  onClick={() => {
+                    setActiveBranchIdx(idx);
+                    syncBranchUrlParam(idx < curatedBranches.length ? idx + 1 : null);
+                    playTactileSound("tick", preferences.audioEnabled);
+                  }}
+                  title={`${br.difficultyLabel}: ${br.complexityNoteId}`}
+                  className={cn(
+                    "tabular-cell inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-bold transition-colors",
+                    isSelected
+                      ? "border-[var(--color-primary)] bg-[var(--color-primary)] text-[var(--color-on-primary)]"
+                      : bestSt > 0
+                        ? "border-[var(--color-success)]/40 bg-[var(--color-success)]/10 text-[var(--color-success)] hover:border-[var(--color-primary)]"
+                        : "border-[var(--color-border)] bg-[var(--color-card)] text-[var(--color-foreground)] hover:border-[var(--color-primary)]"
+                  )}
+                >
+                  <span>
+                    {br.isDynamic
+                      ? `Acak #${br.branchIndex}`
+                      : br.branchIndex === 1
+                        ? "K1 Dasar"
+                        : br.branchIndex === 2
+                          ? "K2 Variasi"
+                          : "K3 Kompleks"}
+                  </span>
+                  {bestSt > 0 && <span>★{bestSt}</span>}
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              onClick={handleSpawnDynamicBranch}
+              title="Buat variasi kasus angka baru otomatis untuk subbab ini"
+              className="inline-flex items-center gap-0.5 rounded-md border border-dashed border-[var(--color-primary)]/50 bg-[var(--color-primary)]/6 px-2 py-1 text-[11px] font-bold text-[var(--color-primary)] hover:bg-[var(--color-primary)]/12"
+            >
+              <Plus className="h-3 w-3" aria-hidden="true" />
+              <span>Soal Baru</span>
+            </button>
+          </div>
+          {activeBranch.branchIndex > 1 && (
+            <p className="mt-1.5 text-[11px] leading-snug text-[var(--color-muted-foreground)]">
+              <strong className="text-[var(--color-foreground)]">Fokus Cabang:</strong>{" "}
+              {activeBranch.complexityNoteId}
+            </p>
+          )}
+        </div>
+      )}
+
       <h1 className="mt-2 text-lg font-bold tracking-tight text-[var(--color-foreground)]">
         {mission.titleId}
       </h1>
 
-      {leftTab === "theory" ? (
+      {effectiveLeftTab === "theory" ? (
         <div className="mt-3">
           <DeepConceptPanel
             missionTitle={mission.titleId}
             lesson={mission.deepLesson}
             sep={sep}
+            spoilerShield={isChallengeSpoilerShield}
+            onSwitchToTutorial={() => handleSwitchStudioMode("tutorial")}
             onStartPractice={() => setLeftTab("practice")}
           />
         </div>
       ) : (
         <>
           <p className="mt-1 text-sm leading-relaxed text-[var(--color-muted-foreground)]">
-            {renderInlineRichText(mission.businessContextMd, sep)}
+            {renderInlineRichText(
+              studioMode === "challenge" || isMockExam
+                ? maskFormulaSpoilersForChallenge(mission.businessContextMd)
+                : mission.businessContextMd,
+              sep
+            )}
           </p>
 
           <BariCompanionBanner
@@ -882,22 +1446,28 @@ export function SpreadsheetStudio({
             className="mt-3"
           />
 
-          {/* Quick Formula & Math Teaser Button */}
-          <button
-            type="button"
-            onClick={() => setLeftTab("theory")}
-            className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-[var(--color-primary)]/30 bg-[var(--color-primary)]/8 px-3 py-2 text-left text-xs transition-colors hover:border-[var(--color-primary)]"
-          >
-            <div className="min-w-0">
-              <span className="block text-[10px] font-bold tracking-wider text-[var(--color-primary)] uppercase">
-                Rumus &amp; Alasan Pakai
+          {/* Quick Formula & Math Teaser Button (hidden during Mock Exam) */}
+          {!isMockExam && (
+            <button
+              type="button"
+              onClick={() => setLeftTab("theory")}
+              className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-[var(--color-primary)]/30 bg-[var(--color-primary)]/8 px-3 py-2 text-left text-xs transition-colors hover:border-[var(--color-primary)]"
+            >
+              <div className="min-w-0">
+                <span className="block text-[10px] font-bold tracking-wider text-[var(--color-primary)] uppercase">
+                  {isChallengeSpoilerShield
+                    ? "Konsep & Persamaan Matematika"
+                    : "Rumus & Alasan Pakai"}
+                </span>
+                <code className="tabular-cell block truncate font-semibold text-[var(--color-foreground)]">
+                  {mission.deepLesson.mathSection.equationDisplay}
+                </code>
+              </div>
+              <span className="shrink-0 font-bold text-[var(--color-primary)]">
+                {isChallengeSpoilerShield ? "Konsep →" : "Bedah →"}
               </span>
-              <code className="tabular-cell block truncate font-semibold text-[var(--color-foreground)]">
-                {mission.deepLesson.mathSection.equationDisplay}
-              </code>
-            </div>
-            <span className="shrink-0 font-bold text-[var(--color-primary)]">Bedah →</span>
-          </button>
+            </button>
+          )}
 
       {/* Interactive Step Checklist */}
       <div className="mt-4 space-y-2">
@@ -934,14 +1504,22 @@ export function SpreadsheetStudio({
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold text-[var(--color-foreground)]">
-                      {idx + 1}. {step.titleId}
+                      {idx + 1}.{" "}
+                      {studioMode === "challenge" || isMockExam
+                        ? maskFormulaSpoilersForChallenge(step.titleId)
+                        : step.titleId}
                     </span>
                     <span className="tabular-cell shrink-0 rounded bg-[var(--color-muted)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--color-primary)]">
                       {step.targetRange}
                     </span>
                   </div>
                   <p className="mt-1 text-xs leading-relaxed text-[var(--color-muted-foreground)]">
-                    {renderInlineRichText(step.instructionMd, sep)}
+                    {renderInlineRichText(
+                      studioMode === "challenge" || isMockExam
+                        ? maskFormulaSpoilersForChallenge(step.instructionMd)
+                        : step.instructionMd,
+                      sep
+                    )}
                   </p>
                 </div>
               </div>
@@ -1138,7 +1716,59 @@ export function SpreadsheetStudio({
     <div className="flex h-full min-h-0 flex-col bg-[var(--color-sheet-surface)]">
       {/* Compact Studio Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border)] bg-[var(--color-header-surface)] px-2.5 py-1.5">
-        <div className="flex flex-wrap items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {/* Mode Tutorial <-> Mode Challenge Switcher */}
+          {!isMockExam && (
+            <div
+              role="group"
+              aria-label="Pilih Mode Tutorial atau Mode Challenge"
+              className="inline-flex overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] p-0.5"
+            >
+              <button
+                type="button"
+                onClick={() => handleSwitchStudioMode("tutorial")}
+                title="Mode Tutorial: Pop-up Bari di sel target + Shadow Font + bedah operasi lengkap"
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-bold transition-colors",
+                  studioMode === "tutorial"
+                    ? "bg-[var(--color-primary)] text-[var(--color-on-primary)]"
+                    : "text-[var(--color-muted-foreground)] hover:text-[var(--color-foreground)]"
+                )}
+              >
+                <GraduationCap className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Tutorial</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSwitchStudioMode("challenge")}
+                title="Mode Challenge: Tanpa pop-up Bari & tanpa bayangan rumus — uji mandiri"
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-bold transition-colors",
+                  studioMode === "challenge"
+                    ? "bg-[var(--color-accent)] text-[var(--color-on-accent)]"
+                    : "text-[var(--color-muted-foreground)] hover:text-[var(--color-foreground)]"
+                )}
+              >
+                <Flame className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Challenge</span>
+              </button>
+            </div>
+          )}
+
+          {/* Live Challenge Timer Badge */}
+          {!isMockExam && studioMode === "challenge" && (
+            <span
+              title="Waktu aktif Mode Challenge Mandiri"
+              className="tabular-cell inline-flex items-center gap-1 rounded-md border border-[var(--color-accent)]/40 bg-[var(--color-accent)]/10 px-2 py-1 text-[11px] font-bold text-[var(--color-accent)]"
+            >
+              <Clock className="h-3 w-3" aria-hidden="true" />
+              <span>
+                {String(Math.floor(challengeSeconds / 60)).padStart(2, "0")}:
+                {String(challengeSeconds % 60).padStart(2, "0")}
+              </span>
+            </span>
+          )}
+
           {/* Regional , / ; Segmented Toggle */}
           <div
             role="group"
@@ -1195,14 +1825,24 @@ export function SpreadsheetStudio({
             <Redo2 className="h-3.5 w-3.5" />
           </button>
 
-          {/* Fill Down Keyboard/Button Alternative (WCAG 2.5.7) */}
+          {/* Fill Down / Autofill Keyboard & Button Alternative (WCAG 2.5.7) */}
           <button
             type="button"
             onClick={() => {
-              if (selectionEnd !== activeCell) handleFillRange(activeCell, selectionEnd);
-              else handleDoubleClickFillHandle(activeCell);
+              const tutAuto = activeTutorialAutofillRef.current;
+              if (selectionEnd !== activeCell) {
+                handleFillRange(activeCell, selectionEnd);
+              } else if (
+                tutAuto &&
+                tutAuto.sheetName === activeSheet &&
+                tutAuto.originCell === activeCell
+              ) {
+                handleFillRange(tutAuto.originCell, tutAuto.destCell, tutAuto.sheetName);
+              } else {
+                handleDoubleClickFillHandle(activeCell);
+              }
             }}
-            title="Autofill ke bawah (Ctrl/Cmd + D)"
+            title="Autofill rumus (Ctrl/Cmd + D)"
             className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--color-border)] bg-[var(--color-card)] px-2 text-xs font-semibold text-[var(--color-foreground)] hover:border-[var(--color-primary)]"
           >
             <ArrowDownToLine className="h-3.5 w-3.5 text-[var(--color-primary)]" />
@@ -1310,13 +1950,14 @@ export function SpreadsheetStudio({
         isEditing={isEditing}
         isErrorShake={errorShake}
         argSeparator={sep}
+        shadowFormula={formulaBarShadow}
         inputMode={isMobileViewport && !osKeyboardOpen ? "none" : "text"}
         onChange={(next, pos) => {
           beginEditing(next, pos);
         }}
         onCursorChange={(pos) => setCursorPos(pos)}
         onFocusEdit={() => beginEditing()}
-        onCommit={() => commitDraft("down")}
+        onCommit={handleCommitFromEditor}
         onCancel={() => {
           const originSheet = editingOrigin?.sheet;
           setIsEditing(false);
@@ -1339,7 +1980,7 @@ export function SpreadsheetStudio({
         }}
       />
 
-      {/* Interactive 2D Spreadsheet Grid + SVG Data-Flow Connectors */}
+      {/* Interactive 2D Spreadsheet Grid + SVG Data-Flow Connectors + Tutorial Bari Cell Popup */}
       {currentEvalSheet && (
         <SpreadsheetGrid
           sheet={currentEvalSheet}
@@ -1349,6 +1990,70 @@ export function SpreadsheetStudio({
           isPointMode={isPointMode}
           draftValue={draftValue}
           targetHighlightCells={targetCellsSet}
+          tutorialGuide={tutorialGridGuide}
+          renderGridOverlay={
+            isTutorialActive && tutorialPlan.length > 0
+              ? (gridContainerRef) => (
+                  <TutorialCellPopup
+                    containerRef={gridContainerRef}
+                    steps={tutorialPlan}
+                    currentStepIdx={activeTutorialStepIdx}
+                    activeSheet={activeSheet}
+                    activeCell={activeCell}
+                    isEditing={isEditing}
+                    draftValue={draftValue}
+                    revision={revision}
+                    onSelectStep={(idx) => {
+                      setManualTutorialStepIdx(idx);
+                      const chosen = tutorialPlan[idx];
+                      if (chosen) {
+                        if (activeSheet !== chosen.sheetName) setActiveSheet(chosen.sheetName);
+                        setActiveCell(chosen.targetCell);
+                        setSelectionEnd(chosen.targetCell);
+                      }
+                    }}
+                    onFocusTargetCell={(sheetName, cellAddr) => {
+                      if (isEditing && !isPointMode) commitDraft();
+                      if (activeSheet !== sheetName) setActiveSheet(sheetName);
+                      setActiveCell(cellAddr);
+                      setSelectionEnd(cellAddr);
+                    }}
+                    onStartTypingTarget={(sheetName, cellAddr) => {
+                      if (activeSheet !== sheetName) setActiveSheet(sheetName);
+                      setActiveCell(cellAddr);
+                      setSelectionEnd(cellAddr);
+                      const rawSheet = workbook.sheets.find((s) => s.name === sheetName);
+                      const existingRaw = rawSheet?.cells[cellAddr]?.raw;
+                      const cellDraft =
+                        existingRaw === null || existingRaw === undefined
+                          ? ""
+                          : typeof existingRaw === "string" && existingRaw.trim().startsWith("=")
+                            ? canonicalToLocalized(existingRaw.trim(), sep)
+                            : String(existingRaw);
+                      setDraftValue(cellDraft);
+                      setCursorPos(cellDraft.length);
+                      setEditingOrigin({ sheet: sheetName, cell: cellAddr });
+                      setIsEditing(true);
+                      setTimeout(() => {
+                        formulaInputRef.current?.focus();
+                        if (cellDraft.length > 0) {
+                          formulaInputRef.current?.setSelectionRange(0, cellDraft.length);
+                        }
+                      }, 0);
+                    }}
+                    onApplyAutofill={(originCell, destCell) => {
+                      handleFillRange(originCell, destCell, activeTutorialStep?.sheetName);
+                    }}
+                    onClearTargetCell={handleClearTutorialCell}
+                    onRunGrader={handleRunGrader}
+                    onOpenDeepTheory={() => {
+                      setLeftTab("theory");
+                      setMobileBriefExpanded(true);
+                    }}
+                  />
+                )
+              : undefined
+          }
           references={formulaRefs}
           overflowCount={overflowCount}
           dependents={dependents}
@@ -1444,7 +2149,11 @@ export function SpreadsheetStudio({
       {/* Mobile Smart Formula Deck (<768px) */}
       <MobileSmartFormulaDeck
         argSeparator={sep}
-        suggestedFunctions={mission.gradingRules.astChecks.requiredFunctions ?? ["SUM", "IF"]}
+        suggestedFunctions={
+          studioMode === "challenge" || isMockExam
+            ? ["SUM", "IF", "AVERAGE", "XLOOKUP", "FILTER"]
+            : (mission.gradingRules.astChecks.requiredFunctions ?? ["SUM", "IF"])
+        }
         osKeyboardOpen={osKeyboardOpen}
         onInsertToken={(tok) => {
           const safePos = Math.max(0, Math.min(cursorPos, draftValue.length));
@@ -1458,7 +2167,7 @@ export function SpreadsheetStudio({
           beginEditing(next, safePos - 1);
         }}
         onCycleF4={handleCycleF4}
-        onCommit={() => commitDraft("down")}
+        onCommit={handleCommitFromEditor}
         onToggleOsKeyboard={() => {
           const nextOpen = !osKeyboardOpen;
           setOsKeyboardOpen(nextOpen);
@@ -1521,89 +2230,24 @@ export function SpreadsheetStudio({
         <div className="flex-1 min-h-0">{rightWorkspaceContent}</div>
       </div>
 
-      {/* 3-Star Mastery Celebration Modal */}
-      {showCelebration && gradeResult && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Hasil Evaluasi Misi Barcell"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 px-4 backdrop-blur-xs"
-          onClick={() => setShowCelebration(false)}
-        >
-          <div
-            className="bento-enter relative w-full max-w-md rounded-2xl border border-[var(--color-border)] bg-[var(--color-card)] p-6 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <CelebrationBurst active={gradeResult.stars === 3} />
-            <div className="flex justify-center">
-              <BariMascot
-                mood={
-                  gradeResult.stars === 3
-                    ? "celebrating"
-                    : gradeResult.stars >= 1
-                      ? "cheering"
-                      : "encouraging"
-                }
-                size="lg"
-              />
-            </div>
-            <div className="mt-2 flex justify-center gap-2">
-              {[1, 2, 3].map((s) => (
-                <Star
-                  key={s}
-                  className={cn(
-                    "h-10 w-10 transition-transform",
-                    s <= gradeResult.stars
-                      ? "fill-[var(--color-accent)] text-[var(--color-accent)]"
-                      : "text-[var(--color-muted-foreground)]/30"
-                  )}
-                />
-              ))}
-            </div>
-
-            <h2 className="mt-3 text-center text-xl font-bold text-[var(--color-foreground)]">
-              {gradeResult.stars === 3
-                ? "Mastery Pro ★3 Diraih!"
-                : gradeResult.stars === 2
-                  ? "Dinamis & Bersih ★2!"
-                  : "Output Akurat ★1!"}
-            </h2>
-            <p className="mt-1.5 text-center text-sm text-[var(--color-muted-foreground)]">
-              {gradeResult.stars === 3
-                ? "Rumus Anda lulus seluruh hidden seed, bebas hardcode, tahan autofill, dan bersih secara struktural."
-                : "Cek kartu diagnostik AST untuk menyempurnakan rumus hingga meraih ★3."}
-            </p>
-
-            <div className="mt-4 flex items-center justify-center gap-3">
-              <span className="tabular-cell rounded-full bg-[var(--color-primary)]/12 px-3 py-1 text-xs font-bold text-[var(--color-primary)]">
-                +{gradeResult.stars * 10 * (mission.isBoss ? 2 : 1)} XP
-              </span>
-              <span className="tabular-cell rounded-full bg-[var(--color-muted)] px-3 py-1 text-xs font-semibold text-[var(--color-foreground)]">
-                Skor Efisiensi {gradeResult.efficiencyScore}/100
-              </span>
-            </div>
-
-            <div className="mt-6 flex flex-wrap justify-center gap-2">
-              <button
-                type="button"
-                onClick={() => setShowCelebration(false)}
-                className="rounded-lg border border-[var(--color-border)] bg-[var(--color-background)] px-4 py-2 text-sm font-semibold text-[var(--color-foreground)]"
-              >
-                Tinjau Grid
-              </button>
-              {nextMissionHref && (
-                <Link
-                  href={nextMissionHref}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-4 py-2 text-sm font-bold text-[var(--color-on-primary)]"
-                >
-                  <span>{nextMissionTitle ?? "Misi Berikutnya"}</span>
-                  <ArrowRight className="h-4 w-4" />
-                </Link>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Interactive Post-Completion Bari Decision Popup (Same Topic More Complex vs Next Material) */}
+      <PostCompletionBariModal
+        open={showCelebration}
+        gradeResult={gradeResult}
+        baseMission={baseMission}
+        activeBranch={activeBranch}
+        curatedBranches={curatedBranches}
+        nextBranchPreview={nextBranchPreview}
+        progress={progress}
+        studioMode={studioMode}
+        challengeSeconds={challengeSeconds}
+        nextMissionHref={nextMissionHref}
+        nextMissionTitle={nextMissionTitle}
+        displayName={preferences.displayName}
+        onClose={() => setShowCelebration(false)}
+        onContinueSameTopic={handleContinueSameTopic}
+        onRetryInChallenge={handleRetryInChallenge}
+      />
     </div>
   );
 }

@@ -21,13 +21,25 @@ export default async function LearnMissionPage({
 
   const guidedList = MISSIONS.filter((m) => m.mode === "guided");
   const curIdx = guidedList.findIndex((m) => m.slug === mission.slug);
-  const next = curIdx >= 0 && curIdx + 1 < guidedList.length ? guidedList[curIdx + 1] : null;
+  const nextGuided = curIdx >= 0 && curIdx + 1 < guidedList.length ? guidedList[curIdx + 1] : null;
+  const firstCapstone = MISSIONS.find((m) => m.mode === "capstone") ?? null;
+
+  const nextHref = nextGuided
+    ? `/learn/${nextGuided.tier}/${nextGuided.slug}`
+    : firstCapstone
+      ? `/capstone/${firstCapstone.slug}`
+      : "/tracks";
+  const nextTitle = nextGuided
+    ? `${nextGuided.moduleCode} · ${nextGuided.titleId}`
+    : firstCapstone
+      ? `${firstCapstone.moduleCode} · ${firstCapstone.titleId}`
+      : "Kembali ke Roadmap";
 
   return (
     <SpreadsheetStudio
       mission={mission}
-      nextMissionHref={next ? `/learn/${next.tier}/${next.slug}` : "/tracks"}
-      nextMissionTitle={next ? `Lanjut: ${next.moduleCode}` : "Kembali ke Roadmap"}
+      nextMissionHref={nextHref}
+      nextMissionTitle={nextTitle}
     />
   );
 }

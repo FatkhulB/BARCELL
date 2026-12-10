@@ -8,17 +8,19 @@ import {
   Briefcase,
   CheckCircle2,
   Download,
+  Layers,
   Sparkles,
   Star,
   Stethoscope,
 } from "lucide-react";
 import { ScrollReveal, SpotlightCard } from "@/components/motion/MotionPrimitives";
-import { BOOTCAMP_TIERS, CAREER_LABS, MISSIONS } from "@/data/curriculum";
+import { BOOTCAMP_TIERS, CAREER_LABS, MISSIONS, getMissionHref } from "@/data/curriculum";
+import { getBranchesForMission } from "@/data/mission-branches";
 import { useBarcellStore } from "@/lib/storage/store";
 import { cn } from "@/lib/utils";
 
 export default function TracksPage() {
-  const { progress } = useBarcellStore();
+  const { progress, learnerProfile, setTierPickerOpen } = useBarcellStore();
   const [modeFilter, setModeFilter] = useState<"all" | "guided" | "clinic" | "capstone">("all");
 
   return (
@@ -32,8 +34,24 @@ export default function TracksPage() {
             Roadmap Tier 0 (Nol) → Tier 5 (Pro) &amp; Career Labs
           </h1>
           <p className="mt-1 max-w-2xl text-sm text-[var(--color-muted-foreground)]">
-            Ikuti berurutan layaknya bootcamp terstruktur dari dasar nol atau lompat langsung ke modul mana pun. Setiap misi dilengkapi Bedah Matematika, Alasan Teknis, dan AST Grader 5 Dimensi.
+            Setiap dari 29 subbab kini dilengkapi <strong>3 cabang soal bertingkat</strong> (Dasar → Variasi → Kompleks) plus latihan dinamis angka baru (total <strong>87+ kasus terverifikasi</strong>) dengan Mode Tutorial &amp; Mode Challenge.
           </p>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <span className="tabular-cell inline-flex items-center gap-1.5 rounded-full bg-[var(--color-primary)]/12 px-3 py-1 text-xs font-bold text-[var(--color-primary)]">
+              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>
+                Rekomendasi Aktif: Tier {learnerProfile.selectedTier} ·{" "}
+                {learnerProfile.preferredMode === "challenge" ? "Mode Challenge" : "Mode Tutorial"}
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setTierPickerOpen(true)}
+              className="rounded-full border border-[var(--color-border)] bg-[var(--color-card)] px-3 py-1 text-xs font-bold text-[var(--color-foreground)] hover:border-[var(--color-primary)] hover:text-[var(--color-primary)]"
+            >
+              Ganti Level Tier Bersama Bari
+            </button>
+          </div>
         </div>
 
         {/* Animated Filter Pills */}
@@ -82,25 +100,39 @@ export default function TracksPage() {
           if (tierMissions.length === 0) return null;
 
           const allTierMissions = MISSIONS.filter((m) => m.tier === tier.tier);
-          const earnedStars = allTierMissions.reduce(
-            (acc, m) => acc + (progress[m.id]?.bestStars ?? 0),
+          const allTierBranches = allTierMissions.flatMap((m) => getBranchesForMission(m.id));
+          const earnedStars = allTierBranches.reduce(
+            (acc, br) => acc + (progress[br.mission.id]?.bestStars ?? 0),
             0
           );
-          const maxStars = allTierMissions.length * 3;
-          const completedCount = allTierMissions.filter(
-            (m) => (progress[m.id]?.bestStars ?? 0) >= 1
+          const maxStars = allTierBranches.length * 3;
+          const completedCases = allTierBranches.filter(
+            (br) => (progress[br.mission.id]?.bestStars ?? 0) >= 1
           ).length;
+          const isSelectedTier = learnerProfile.selectedTier === tier.tier;
 
           return (
             <ScrollReveal key={tier.tier}>
             <section
-              className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-card)] p-5 sm:p-6"
+              className={cn(
+                "rounded-2xl border bg-[var(--color-card)] p-5 sm:p-6",
+                isSelectedTier
+                  ? "border-[var(--color-primary)] ring-2 ring-[var(--color-primary)]/20"
+                  : "border-[var(--color-border)]"
+              )}
             >
               <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--color-border)] pb-4">
                 <div>
-                  <h2 className="text-lg font-bold text-[var(--color-foreground)]">
-                    {tier.titleId}
-                  </h2>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-lg font-bold text-[var(--color-foreground)]">
+                      {tier.titleId}
+                    </h2>
+                    {isSelectedTier && (
+                      <span className="rounded-full bg-[var(--color-primary)] px-2.5 py-0.5 text-[10px] font-bold text-[var(--color-on-primary)] uppercase">
+                        Tier Aktif Kamu
+                      </span>
+                    )}
+                  </div>
                   <p className="mt-1 text-sm text-[var(--color-muted-foreground)]">
                     {tier.taglineId}
                   </p>
@@ -118,9 +150,9 @@ export default function TracksPage() {
 
                 <div className="text-right">
                   <div className="tabular-cell text-sm font-bold text-[var(--color-primary)]">
-                    {completedCount}/{allTierMissions.length} Misi · {earnedStars}/{maxStars} ★
+                    {completedCases}/{allTierBranches.length} Kasus · {earnedStars}/{maxStars} ★
                   </div>
-                  <div className="mt-1.5 h-2 w-40 overflow-hidden rounded-full bg-[var(--color-muted)]">
+                  <div className="mt-1.5 h-2 w-44 overflow-hidden rounded-full bg-[var(--color-muted)]">
                     <div
                       className="h-full rounded-full bg-[var(--color-primary)]"
                       style={{
@@ -133,13 +165,15 @@ export default function TracksPage() {
 
               <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {tierMissions.map((m) => {
-                  const stars = progress[m.id]?.bestStars ?? 0;
-                  const href =
-                    m.mode === "clinic"
-                      ? `/clinic/${m.slug}`
-                      : m.mode === "capstone"
-                        ? `/capstone/${m.slug}`
-                        : `/learn/${m.tier}/${m.slug}`;
+                  const branches = getBranchesForMission(m.id);
+                  const branchStars = branches.map((br) => progress[br.mission.id]?.bestStars ?? 0);
+                  const bestSubStars = Math.max(0, ...branchStars);
+                  const solvedBranches = branchStars.filter((s) => s >= 1).length;
+                  const nextUnsolvedBranch =
+                    solvedBranches > 0
+                      ? branches.find((br) => (progress[br.mission.id]?.bestStars ?? 0) === 0)?.branchIndex
+                      : undefined;
+                  const href = getMissionHref(m, learnerProfile.preferredMode, nextUnsolvedBranch);
                   return (
                     <SpotlightCard
                       key={m.id}
@@ -151,16 +185,22 @@ export default function TracksPage() {
                     >
                       <div>
                         <div className="flex items-center justify-between gap-2">
-                          <span className="tabular-cell rounded bg-[var(--color-muted)] px-2 py-0.5 text-[11px] font-bold text-[var(--color-foreground)]">
-                            {m.moduleCode}
-                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <span className="tabular-cell rounded bg-[var(--color-muted)] px-2 py-0.5 text-[11px] font-bold text-[var(--color-foreground)]">
+                              {m.moduleCode}
+                            </span>
+                            <span className="tabular-cell inline-flex items-center gap-1 rounded bg-[var(--color-primary)]/10 px-1.5 py-0.5 text-[10px] font-bold text-[var(--color-primary)]">
+                              <Layers className="h-2.5 w-2.5" aria-hidden="true" />
+                              {solvedBranches}/{branches.length} Kasus
+                            </span>
+                          </div>
                           <div className="flex items-center gap-0.5">
                             {[1, 2, 3].map((s) => (
                               <Star
                                 key={s}
                                 className={cn(
                                   "h-3.5 w-3.5",
-                                  s <= stars
+                                  s <= bestSubStars
                                     ? "fill-[var(--color-accent)] text-[var(--color-accent)]"
                                     : "text-[var(--color-muted-foreground)]/30"
                                 )}
@@ -205,7 +245,7 @@ export default function TracksPage() {
                           )}
                         </span>
                         <span className="inline-flex items-center gap-1 font-bold text-[var(--color-primary)]">
-                          {stars > 0 ? "Ulangi" : "Mulai"}
+                          {solvedBranches > 0 ? "Lanjut Cabang" : "Mulai"}
                           <ArrowRight className="h-3.5 w-3.5" />
                         </span>
                       </div>

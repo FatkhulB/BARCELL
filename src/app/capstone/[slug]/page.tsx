@@ -16,11 +16,15 @@ export default async function CapstoneStudioPage({
   const mission = getMissionBySlug(slug);
   if (!mission) notFound();
 
+  const capstones = getMissionsByMode("capstone");
+  const curIdx = capstones.findIndex((c) => c.slug === mission.slug);
+  const next = curIdx >= 0 && curIdx + 1 < capstones.length ? capstones[curIdx + 1] : null;
+
   return (
     <SpreadsheetStudio
       mission={mission}
-      nextMissionHref="/capstone"
-      nextMissionTitle="Kembali ke Daftar Capstone"
+      nextMissionHref={next ? `/capstone/${next.slug}` : "/capstone"}
+      nextMissionTitle={next ? `${next.moduleCode} · ${next.titleId}` : "Kembali ke Daftar Capstone"}
     />
   );
 }

@@ -11,6 +11,7 @@ import {
   Compass,
   Flame,
   FlaskConical,
+  GraduationCap,
   Keyboard,
   LayoutDashboard,
   Menu,
@@ -61,7 +62,15 @@ export function BarcellLogoMark() {
 export function AppNavbar() {
   const pathname = usePathname();
   const { resolvedTheme, setTheme } = useTheme();
-  const { preferences, updatePreferences, streaks, syncStatus, cloudUserEmail } = useBarcellStore();
+  const {
+    preferences,
+    learnerProfile,
+    setTierPickerOpen,
+    updatePreferences,
+    streaks,
+    syncStatus,
+    cloudUserEmail,
+  } = useBarcellStore();
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const openPalette = () => {
@@ -116,6 +125,24 @@ export function AppNavbar() {
 
         {/* Right Utility Controls */}
         <div className="flex items-center gap-1.5 sm:gap-2">
+          {/* Interactive Tier & Mode Picker Trigger (Opens Bari Character Popup) */}
+          <button
+            type="button"
+            onClick={() => setTierPickerOpen(true)}
+            title="Ubah Level Tier Excel (Pemula → Pro) & Mode Tutorial/Challenge bersama Bari"
+            className="tabular-cell inline-flex items-center gap-1.5 rounded-full border border-[var(--color-primary)]/40 bg-[var(--color-primary)]/10 px-2.5 py-1 text-xs font-bold text-[var(--color-primary)] transition-colors hover:bg-[var(--color-primary)] hover:text-[var(--color-on-primary)]"
+          >
+            {learnerProfile.preferredMode === "challenge" ? (
+              <Flame className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <GraduationCap className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            <span>Tier {learnerProfile.selectedTier}</span>
+            <span className="hidden sm:inline">
+              · {learnerProfile.preferredMode === "challenge" ? "Challenge" : "Tutorial"}
+            </span>
+          </button>
+
           {/* Quick Command Palette Trigger */}
           <button
             type="button"

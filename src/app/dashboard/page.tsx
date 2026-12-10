@@ -15,6 +15,7 @@ import {
   Keyboard,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
   Star,
   Stethoscope,
   TableProperties,
@@ -26,7 +27,8 @@ import { SkillRadarChart } from "@/components/charts/SkillRadarChart";
 import { BariCompanionBanner } from "@/components/mascot/BariMascot";
 import { AnimatedCounter, ScrollReveal, SpotlightCard } from "@/components/motion/MotionPrimitives";
 import { DAILY_DRILL_CARDS } from "@/data/bootcamp-labs";
-import { BOOTCAMP_TIERS, MISSIONS } from "@/data/curriculum";
+import { BOOTCAMP_TIERS, MISSIONS, getMissionHref } from "@/data/curriculum";
+import { getBranchesForMission } from "@/data/mission-branches";
 import { isItemDue } from "@/lib/engine/fsrs-lite";
 import { SKILL_AXES } from "@/lib/engine/skill-radar";
 import { useBarcellStore } from "@/lib/storage/store";
@@ -34,6 +36,8 @@ import { useBarcellStore } from "@/lib/storage/store";
 export default function DashboardPage() {
   const {
     preferences,
+    learnerProfile,
+    setTierPickerOpen,
     progress,
     drillItems,
     dojoRecords,
@@ -44,19 +48,24 @@ export default function DashboardPage() {
     skillRadar,
     totalStars,
     maxStars,
+    completedCasesCount,
+    totalCasesCount,
+    completedSubchaptersCount,
     syncStatus,
     cloudUserEmail,
     lastSyncMessage,
     triggerCloudSync,
   } = useBarcellStore();
 
-  // Next recommended mission (first uncompleted or < 3 stars)
+  // Next recommended mission prioritizes learner's chosen Skill Tier first (so Tier 5 Pro gets Pro material immediately!)
   const nextMission = useMemo(() => {
-    const unstarted = MISSIONS.find((m) => (progress[m.id]?.bestStars ?? 0) === 0);
+    const preferredPool = MISSIONS.filter((m) => m.tier >= learnerProfile.selectedTier);
+    const searchOrder = [...preferredPool, ...MISSIONS.filter((m) => m.tier < learnerProfile.selectedTier)];
+    const unstarted = searchOrder.find((m) => (progress[m.id]?.bestStars ?? 0) === 0);
     if (unstarted) return unstarted;
-    const improvable = MISSIONS.find((m) => (progress[m.id]?.bestStars ?? 0) < 3);
-    return improvable ?? MISSIONS[0];
-  }, [progress]);
+    const improvable = searchOrder.find((m) => (progress[m.id]?.bestStars ?? 0) < 3);
+    return improvable ?? searchOrder[0] ?? MISSIONS[0];
+  }, [learnerProfile.selectedTier, progress]);
 
   const dueDrillCount = useMemo(() => {
     let due = 0;
@@ -67,7 +76,6 @@ export default function DashboardPage() {
     return due;
   }, [drillItems]);
 
-  const completedMissionsCount = Object.values(progress).filter((p) => p.bestStars >= 1).length;
   const bestDojoScore = Object.values(dojoRecords).reduce((m, r) => Math.max(m, r.bestScore), 0);
   const bestDojoCombo = Object.values(dojoRecords).reduce((m, r) => Math.max(m, r.bestCombo), 0);
 
@@ -94,16 +102,19 @@ export default function DashboardPage() {
   const hubBariMsg =
     streaks.currentStreak >= 3
       ? `Streak ${streaks.currentStreak} hari menyala! Lanjutkan "${nextMission.titleId}" atau pertajam sumbu ${weakestAxis.labelId} (${weakestAxis.val}/100).`
-      : completedMissionsCount === 0
-        ? "Selamat datang di Barcell Hub! Mulai dari Tier 0 (Excel Dari Nol) atau ambil Tes Placement 3 menit."
+      : completedCasesCount === 0
+        ? `Target aktif kamu: Tier ${learnerProfile.selectedTier} (${learnerProfile.preferredMode === "challenge" ? "Mode Challenge" : "Mode Tutorial"}). Siap mulai "${nextMission.titleId}" atau ubah level kapan saja!`
         : `Sumbu Skill Radar terlemah Anda saat ini: ${weakestAxis.labelId} (${weakestAxis.val}/100). Yuk kejar lewat misi "${nextMission.titleId}"!`;
 
-  const nextMissionHref =
-    nextMission.mode === "clinic"
-      ? `/clinic/${nextMission.slug}`
-      : nextMission.mode === "capstone"
-        ? `/capstone/${nextMission.slug}`
-        : `/learn/${nextMission.tier}/${nextMission.slug}`;
+  const nextMissionBranches = getBranchesForMission(nextMission.id);
+  const nextMissionBranchNum = nextMissionBranches.find(
+    (br) => (progress[br.mission.id]?.bestStars ?? 0) === 0
+  )?.branchIndex;
+  const nextMissionHref = getMissionHref(
+    nextMission,
+    learnerProfile.preferredMode,
+    nextMissionBranchNum && nextMissionBranchNum > 1 ? nextMissionBranchNum : undefined
+  );
 
   return (
     <div className="mx-auto max-w-[1360px] px-4 py-6 sm:px-6 lg:px-8">
@@ -138,6 +149,15 @@ export default function DashboardPage() {
                   : "Local Sandbox"}
             </span>
             <RefreshCw className="h-3.5 w-3.5 text-[var(--color-primary)]" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setTierPickerOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-primary)]/40 bg-[var(--color-primary)]/10 px-3 py-2 text-xs font-bold text-[var(--color-primary)] hover:bg-[var(--color-primary)] hover:text-[var(--color-on-primary)]"
+          >
+            <Sparkles className="h-4 w-4" />
+            <span>Level Aktif: Tier {learnerProfile.selectedTier}</span>
           </button>
 
           <Link
@@ -199,7 +219,7 @@ export default function DashboardPage() {
               <AnimatedCounter value={totalStars} /> / {maxStars} ★
             </span>
             <span className="text-xs text-[var(--color-muted-foreground)]">
-              ({completedMissionsCount}/{MISSIONS.length} misi)
+              ({completedCasesCount}/{totalCasesCount} kasus · {completedSubchaptersCount}/{MISSIONS.length} subbab)
             </span>
           </div>
           <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--color-muted)]">
@@ -331,11 +351,12 @@ export default function DashboardPage() {
             <div className="mt-3 space-y-2.5">
               {BOOTCAMP_TIERS.map((t) => {
                 const tierMissions = MISSIONS.filter((m) => m.tier === t.tier);
-                const earned = tierMissions.reduce(
-                  (acc, m) => acc + (progress[m.id]?.bestStars ?? 0),
+                const tierBranches = tierMissions.flatMap((m) => getBranchesForMission(m.id));
+                const earned = tierBranches.reduce(
+                  (acc, br) => acc + (progress[br.mission.id]?.bestStars ?? 0),
                   0
                 );
-                const possible = tierMissions.length * 3;
+                const possible = tierBranches.length * 3;
                 const pct = possible > 0 ? Math.round((earned / possible) * 100) : 0;
                 return (
                   <div key={t.tier}>

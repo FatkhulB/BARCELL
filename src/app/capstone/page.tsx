@@ -6,10 +6,12 @@ import {
   ArrowRight,
   Download,
   FileSpreadsheet,
+  Layers,
   Star,
   Upload,
 } from "lucide-react";
-import { getMissionsByMode } from "@/data/curriculum";
+import { getMissionHref, getMissionsByMode } from "@/data/curriculum";
+import { getBranchesForMission } from "@/data/mission-branches";
 import { colIndexToLabel, formatCellAddress } from "@/lib/engine/cell-coords";
 import type { WorkbookSnapshot } from "@/lib/engine/types";
 import { evaluateWorkbook } from "@/lib/engine/workbook-engine";
@@ -18,7 +20,7 @@ import { useBarcellStore } from "@/lib/storage/store";
 import { cn } from "@/lib/utils";
 
 export default function CapstoneIndexPage() {
-  const { preferences, progress } = useBarcellStore();
+  const { preferences, progress, learnerProfile } = useBarcellStore();
   const capstones = getMissionsByMode("capstone");
 
   const [uploadedWb, setUploadedWb] = useState<WorkbookSnapshot | null>(null);
@@ -77,18 +79,32 @@ export default function CapstoneIndexPage() {
       {/* Guided Capstones */}
       <div className="mt-8 grid gap-4 sm:grid-cols-2">
         {capstones.map((c) => {
-          const stars = progress[c.id]?.bestStars ?? 0;
+          const branches = getBranchesForMission(c.id);
+          const branchStars = branches.map((br) => progress[br.mission.id]?.bestStars ?? 0);
+          const stars = Math.max(0, ...branchStars);
+          const solvedBranches = branchStars.filter((s) => s >= 1).length;
+          const nextUnsolvedBranch =
+            solvedBranches > 0
+              ? branches.find((br) => (progress[br.mission.id]?.bestStars ?? 0) === 0)?.branchIndex
+              : undefined;
+          const href = getMissionHref(c, learnerProfile.preferredMode, nextUnsolvedBranch);
           return (
             <Link
               key={c.id}
-              href={`/capstone/${c.slug}`}
+              href={href}
               className="group flex flex-col justify-between rounded-2xl border border-[var(--color-border)] bg-[var(--color-card)] p-5 transition-colors hover:border-[var(--color-primary)]"
             >
               <div>
-                <div className="flex items-center justify-between">
-                  <span className="tabular-cell rounded-full bg-[var(--color-primary)]/12 px-2.5 py-0.5 text-xs font-bold text-[var(--color-primary)]">
-                    Tier {c.tier} · {c.moduleCode}
-                  </span>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="tabular-cell rounded-full bg-[var(--color-primary)]/12 px-2.5 py-0.5 text-xs font-bold text-[var(--color-primary)]">
+                      Tier {c.tier} · {c.moduleCode}
+                    </span>
+                    <span className="tabular-cell inline-flex items-center gap-1 rounded-full bg-[var(--color-muted)] px-2 py-0.5 text-[10px] font-bold text-[var(--color-foreground)]">
+                      <Layers className="h-2.5 w-2.5 text-[var(--color-primary)]" aria-hidden="true" />
+                      {solvedBranches}/{branches.length} Kasus
+                    </span>
+                  </div>
                   <div className="flex items-center gap-0.5">
                     {[1, 2, 3].map((s) => (
                       <Star

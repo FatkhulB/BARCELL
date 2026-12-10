@@ -24,7 +24,7 @@ export default async function ClinicMissionPage({
     <SpreadsheetStudio
       mission={mission}
       nextMissionHref={next ? `/clinic/${next.slug}` : "/clinic"}
-      nextMissionTitle={next ? `Kasus Berikutnya: ${next.moduleCode}` : "Daftar Kasus Clinic"}
+      nextMissionTitle={next ? `${next.moduleCode} · ${next.titleId}` : "Daftar Kasus Clinic"}
     />
   );
 }

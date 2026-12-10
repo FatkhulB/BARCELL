@@ -6,6 +6,7 @@ import {
   formatCellAddress,
   parseCellAddress,
 } from "@/lib/engine/cell-coords";
+import { computeShadowOverlayState } from "@/lib/engine/tutorial-engine";
 import type {
   EvaluatedSheet,
   FormulaReferenceSpan,
@@ -31,6 +32,13 @@ const REF_BORDER_STYLES: Record<number, "solid" | "dashed" | "dotted" | "double"
   6: "double",
 };
 
+export interface TutorialGridGuide {
+  activeTargetCell: string;
+  kind: "type_formula" | "autofill" | "clear_cell";
+  shadowByCell: Record<string, string>;
+  autofillCells?: Set<string>;
+}
+
 interface SpreadsheetGridProps {
   sheet: EvaluatedSheet;
   activeCell: string;
@@ -39,6 +47,8 @@ interface SpreadsheetGridProps {
   isPointMode: boolean;
   draftValue: string;
   targetHighlightCells?: Set<string>;
+  tutorialGuide?: TutorialGridGuide | null;
+  renderGridOverlay?: (containerRef: React.RefObject<HTMLDivElement | null>) => React.ReactNode;
   references: FormulaReferenceSpan[];
   overflowCount: number;
   dependents?: Array<{ sheet: string; address: string }>;
@@ -61,7 +71,10 @@ export function SpreadsheetGrid({
   selectionEnd,
   isEditing,
   isPointMode,
+  draftValue,
   targetHighlightCells,
+  tutorialGuide = null,
+  renderGridOverlay,
   references,
   overflowCount,
   dependents = [],
@@ -148,29 +161,33 @@ export function SpreadsheetGrid({
   }, [activeCell, draggingFill, fillPreviewEnd]);
 
   const activeParsed = parseCellAddress(activeCell);
+  const tutorialTargetParsed = tutorialGuide
+    ? parseCellAddress(tutorialGuide.activeTargetCell)
+    : null;
 
   return (
-    <div
-      ref={containerRef}
-      role="grid"
-      aria-label={`Spreadsheet ${sheet.name}`}
-      aria-rowcount={sheet.rows}
-      aria-colcount={sheet.cols}
-      tabIndex={0}
-      onKeyDown={onGridKeyDown}
-      onMouseUp={() => {
-        if (draggingFill && fillPreviewEnd && fillPreviewEnd !== activeCell) {
-          onFillToCell(activeCell, fillPreviewEnd);
-        }
-        setDraggingFill(false);
-        setFillPreviewEnd(null);
-        setDraggingSelect(false);
-      }}
-      className={cn(
-        "relative flex-1 overflow-auto overscroll-contain bg-[var(--color-sheet-surface)] outline-none select-none",
-        noMouseLock && "cursor-not-allowed"
-      )}
-    >
+    <div className="relative flex flex-1 min-h-0 flex-col overflow-hidden">
+      <div
+        ref={containerRef}
+        role="grid"
+        aria-label={`Spreadsheet ${sheet.name}`}
+        aria-rowcount={sheet.rows}
+        aria-colcount={sheet.cols}
+        tabIndex={0}
+        onKeyDown={onGridKeyDown}
+        onMouseUp={() => {
+          if (draggingFill && fillPreviewEnd && fillPreviewEnd !== activeCell) {
+            onFillToCell(activeCell, fillPreviewEnd);
+          }
+          setDraggingFill(false);
+          setFillPreviewEnd(null);
+          setDraggingSelect(false);
+        }}
+        className={cn(
+          "relative flex-1 overflow-auto overscroll-contain bg-[var(--color-sheet-surface)] outline-none select-none",
+          noMouseLock && "cursor-not-allowed"
+        )}
+      >
       <table className="w-max min-w-full border-collapse">
         <thead>
           <tr role="row">
@@ -182,6 +199,7 @@ export function SpreadsheetGrid({
             </th>
             {Array.from({ length: sheet.cols }, (_, c) => {
               const colSelected = activeParsed?.col === c;
+              const colTutorial = tutorialTargetParsed?.col === c;
               return (
                 <th
                   key={c}
@@ -190,9 +208,11 @@ export function SpreadsheetGrid({
                   className={cn(
                     "tabular-cell sticky top-0 z-10 h-7 min-w-[104px] border border-[var(--color-gridline)] bg-[var(--color-header-surface)] px-2 text-center text-[11px] font-semibold",
                     compact && "min-w-[84px]",
-                    colSelected
-                      ? "bg-[var(--color-primary)]/15 text-[var(--color-primary)]"
-                      : "text-[var(--color-muted-foreground)]"
+                    colTutorial
+                      ? "bg-[var(--color-primary)]/22 font-bold text-[var(--color-primary)]"
+                      : colSelected
+                        ? "bg-[var(--color-primary)]/15 text-[var(--color-primary)]"
+                        : "text-[var(--color-muted-foreground)]"
                   )}
                 >
                   {colIndexToLabel(c)}
@@ -204,15 +224,18 @@ export function SpreadsheetGrid({
         <tbody>
           {Array.from({ length: sheet.rows }, (_, r) => {
             const rowSelected = activeParsed?.row === r;
+            const rowTutorial = tutorialTargetParsed?.row === r;
             return (
               <tr key={r} role="row" aria-rowindex={r + 1}>
                 <th
                   role="rowheader"
                   className={cn(
                     "tabular-cell sticky left-0 z-10 h-8 w-10 border border-[var(--color-gridline)] bg-[var(--color-header-surface)] text-center text-[11px] font-semibold",
-                    rowSelected
-                      ? "bg-[var(--color-primary)]/15 text-[var(--color-primary)]"
-                      : "text-[var(--color-muted-foreground)]"
+                    rowTutorial
+                      ? "bg-[var(--color-primary)]/22 font-bold text-[var(--color-primary)]"
+                      : rowSelected
+                        ? "bg-[var(--color-primary)]/15 text-[var(--color-primary)]"
+                        : "text-[var(--color-muted-foreground)]"
                   )}
                 >
                   {r + 1}
@@ -237,6 +260,16 @@ export function SpreadsheetGrid({
                   const isMissionTarget = targetHighlightCells?.has(addr);
                   const isSpilled = Boolean(cell?.spilledFrom);
                   const isSpillOrigin = Boolean(sheet.spillRanges[addr]);
+                  const isTutorialTarget = tutorialGuide?.activeTargetCell === addr;
+                  const isTutorialAutofill = Boolean(tutorialGuide?.autofillCells?.has(addr));
+                  const cellShadowFormula = tutorialGuide?.shadowByCell[addr] ?? null;
+                  const isEmptyUnspilled =
+                    (cell?.raw === null || cell?.raw === undefined || cell?.raw === "") &&
+                    !isSpilled;
+                  const liveEditShadow =
+                    isActive && isEditing && cellShadowFormula
+                      ? computeShadowOverlayState(draftValue, cellShadowFormula)
+                      : null;
 
                   return (
                     <td
@@ -298,6 +331,16 @@ export function SpreadsheetGrid({
                         inFillPreview && "bg-[var(--color-accent)]/15",
                         (isSpilled || isSpillOrigin) &&
                           "bg-[var(--color-ref-3)]/[0.07]",
+                        isTutorialAutofill &&
+                          !isActive &&
+                          "bg-[var(--color-accent)]/[0.11] outline-1 outline-dashed -outline-offset-1 outline-[var(--color-accent)]",
+                        isTutorialTarget &&
+                          tutorialGuide?.kind === "clear_cell" &&
+                          "z-10 bg-[var(--color-destructive)]/14 ring-2 ring-inset ring-[var(--color-destructive)]",
+                        isTutorialTarget &&
+                          tutorialGuide?.kind !== "clear_cell" &&
+                          !isActive &&
+                          "z-10 bg-[var(--color-primary)]/14 ring-2 ring-inset ring-[var(--color-primary)]",
                         isActive &&
                           "z-10 bg-[var(--color-selection-fill)] ring-2 ring-inset ring-[var(--color-selection-ring)]"
                       )}
@@ -313,10 +356,49 @@ export function SpreadsheetGrid({
                         </span>
                       )}
 
-                      {/* Cell Value Display */}
-                      <span className="block truncate">
-                        {cell?.displayValue ?? ""}
-                      </span>
+                      {/* Tutorial Target Pill Indicator on exact target cell */}
+                      {isTutorialTarget && !refMeta?.isTopLeft && (
+                        <span
+                          aria-hidden="true"
+                          className={cn(
+                            "pointer-events-none absolute -top-2.5 right-0.5 z-30 rounded px-1 text-[9px] leading-tight font-bold shadow-xs",
+                            tutorialGuide?.kind === "clear_cell"
+                              ? "bg-[var(--color-destructive)] text-[var(--color-on-destructive)]"
+                              : "bg-[var(--color-primary)] text-[var(--color-on-primary)]"
+                          )}
+                        >
+                          {tutorialGuide?.kind === "clear_cell"
+                            ? "Del"
+                            : tutorialGuide?.kind === "autofill"
+                              ? "Autofill"
+                              : "Ketik"}
+                        </span>
+                      )}
+
+                      {/* Cell Value Display OR Live Shadow Font Layer (Mode Tutorial) */}
+                      {isActive && isEditing && liveEditShadow ? (
+                        <span className="block truncate text-left font-medium">
+                          <span className="text-[var(--color-foreground)]">{draftValue}</span>
+                          {(liveEditShadow.status === "empty" ||
+                            liveEditShadow.status === "matching") && (
+                            <span className="italic text-[var(--color-primary)]/50">
+                              {liveEditShadow.remainingGhost}
+                            </span>
+                          )}
+                        </span>
+                      ) : cellShadowFormula && isEmptyUnspilled ? (
+                        <span
+                          aria-hidden="true"
+                          title={`Bayangan rumus Mode Tutorial: ${cellShadowFormula}`}
+                          className="pointer-events-none block truncate text-left italic text-[var(--color-primary)]/50 select-none"
+                        >
+                          {cellShadowFormula}
+                        </span>
+                      ) : (
+                        <span className="block truncate">
+                          {cell?.displayValue ?? ""}
+                        </span>
+                      )}
 
                       {/* Subtle target hint corner triangle for empty graded cells */}
                       {isMissionTarget && !cell?.raw && !isSpilled && (
@@ -367,6 +449,14 @@ export function SpreadsheetGrid({
           showDependents={showDependents}
           revision={revision}
         />
+      )}
+      </div>
+
+      {/* Non-scroll-inflating Overlay Frame for Cell-Anchored Tutorial Character Popup */}
+      {renderGridOverlay && (
+        <div className="pointer-events-none absolute inset-0 z-30 overflow-hidden">
+          {renderGridOverlay(containerRef)}
+        </div>
       )}
     </div>
   );

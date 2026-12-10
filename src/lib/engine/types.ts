@@ -1,5 +1,62 @@
 export type ArgSeparator = "," | ";";
 export type OsKeymap = "win" | "mac";
+export type StudioLearningMode = "tutorial" | "challenge";
+export type SkillTierLevel = 0 | 1 | 2 | 3 | 4 | 5;
+
+export interface LearnerProfile {
+  onboardingCompleted: boolean;
+  selectedTier: SkillTierLevel;
+  preferredMode: StudioLearningMode;
+  updatedAt?: string;
+}
+
+export interface MissionBranchVariant {
+  branchId: string;
+  parentMissionId: string;
+  branchIndex: number; // 1 = Dasar, 2 = Variasi, 3 = Kompleks, 4+ = Dinamis
+  difficultyLabel: "Dasar Subbab" | "Variasi Kasus" | "Kompleks & Lanjutan" | "Latihan Dinamis";
+  complexityNoteId: string;
+  isDynamic?: boolean;
+  mission: MissionDefinition;
+}
+
+export interface FormulaTokenExplanation {
+  token: string;
+  roleId: string;
+  example?: string;
+}
+
+export interface TutorialStepPlan {
+  id: string;
+  stepNumber: number;
+  totalSteps: number;
+  kind: "type_formula" | "autofill" | "clear_cell";
+  sheetName: string;
+  targetCell: string;
+  colLabel: string;
+  rowNumber: number;
+  autofillRange?: string;
+  expectedCanonical: string;
+  expectedLocalized: string;
+  actionHeadlineId: string;
+  whyOperationId: string;
+  mathEquationDisplay: string;
+  workedExampleId: string;
+  tokenExplanations: FormulaTokenExplanation[];
+  executionStepsId: string[];
+  pitfallWarningId: string;
+  realWorldUseCaseId: string;
+  isCompleted: boolean;
+}
+
+export interface ShadowOverlayState {
+  status: "empty" | "matching" | "complete" | "diverged";
+  expectedLocalized: string;
+  matchedPrefix: string;
+  remainingGhost: string;
+  progressPct: number;
+  nextCharHint: string;
+}
 
 export type CellFormat = "general" | "currency_idr" | "percent" | "number" | "date";
 export type CellValue = string | number | boolean | null;

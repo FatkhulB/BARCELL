@@ -46,19 +46,28 @@ export function mutateExamWorkbook(
 
   for (const sheet of copy.sheets) {
     for (const [addr, cell] of Object.entries(sheet.cells)) {
-      if (cell.header || excludeCells.has(addr)) continue;
+      if (cell.header || excludeCells.has(addr) || excludeCells.has(`${sheet.name}!${addr}`)) {
+        continue;
+      }
       if (typeof cell.raw !== "number") continue;
 
       const jitter = 0.92 + rng() * 0.16;
       const rawScaled = cell.raw * scaleFactor * jitter;
 
-      if (cell.format === "currency_idr" && Math.abs(cell.raw) >= 1000) {
-        cell.raw = Math.max(500, Math.round(rawScaled / 500) * 500);
+      if (cell.format === "date" && cell.raw > 20000) {
+        // Shift Excel date serial numbers by a realistic window (±28 days) instead of multiplying
+        const dayDelta = Math.round((rng() - 0.5) * 56) || 7;
+        cell.raw = Math.max(1, Math.round(cell.raw + dayDelta));
+      } else if (cell.format === "currency_idr" && Math.abs(cell.raw) >= 1000) {
+        const sign = cell.raw < 0 ? -1 : 1;
+        cell.raw = sign * Math.max(500, Math.round(Math.abs(rawScaled) / 500) * 500);
       } else if (cell.format === "percent") {
         // Keep realistic percentages cleanly rounded to 1%
         cell.raw = Math.max(0.02, Math.min(0.35, Math.round(cell.raw * (0.9 + rng() * 0.2) * 100) / 100));
       } else if (Number.isInteger(cell.raw) && cell.raw > 0) {
         cell.raw = Math.max(1, Math.round(rawScaled));
+      } else if (Number.isInteger(cell.raw) && cell.raw < 0) {
+        cell.raw = -Math.max(1, Math.round(Math.abs(rawScaled)));
       }
     }
   }

@@ -2,13 +2,14 @@
 
 import React from "react";
 import Link from "next/link";
-import { AlertTriangle, ArrowRight, Star, Stethoscope } from "lucide-react";
-import { getMissionsByMode } from "@/data/curriculum";
+import { AlertTriangle, ArrowRight, Layers, Star, Stethoscope } from "lucide-react";
+import { getMissionHref, getMissionsByMode } from "@/data/curriculum";
+import { getBranchesForMission } from "@/data/mission-branches";
 import { useBarcellStore } from "@/lib/storage/store";
 import { cn } from "@/lib/utils";
 
 export default function ClinicIndexPage() {
-  const { progress } = useBarcellStore();
+  const { progress, learnerProfile } = useBarcellStore();
   const cases = getMissionsByMode("clinic");
 
   return (
@@ -26,19 +27,33 @@ export default function ClinicIndexPage() {
 
       <div className="mt-8 grid gap-4 sm:grid-cols-2">
         {cases.map((c) => {
-          const stars = progress[c.id]?.bestStars ?? 0;
+          const branches = getBranchesForMission(c.id);
+          const branchStars = branches.map((br) => progress[br.mission.id]?.bestStars ?? 0);
+          const stars = Math.max(0, ...branchStars);
+          const solvedBranches = branchStars.filter((s) => s >= 1).length;
+          const nextUnsolvedBranch =
+            solvedBranches > 0
+              ? branches.find((br) => (progress[br.mission.id]?.bestStars ?? 0) === 0)?.branchIndex
+              : undefined;
+          const href = getMissionHref(c, learnerProfile.preferredMode, nextUnsolvedBranch);
           return (
             <Link
               key={c.id}
-              href={`/clinic/${c.slug}`}
+              href={href}
               className="group flex flex-col justify-between rounded-2xl border border-[var(--color-border)] bg-[var(--color-card)] p-5 transition-colors hover:border-[var(--color-destructive)]"
             >
               <div>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1 rounded-full bg-[var(--color-destructive)]/12 px-2.5 py-0.5 text-xs font-bold text-[var(--color-destructive)]">
-                    <AlertTriangle className="h-3.5 w-3.5" />
-                    Tier {c.tier} · {c.moduleCode}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[var(--color-destructive)]/12 px-2.5 py-0.5 text-xs font-bold text-[var(--color-destructive)]">
+                      <AlertTriangle className="h-3.5 w-3.5" />
+                      Tier {c.tier} · {c.moduleCode}
+                    </span>
+                    <span className="tabular-cell inline-flex items-center gap-1 rounded-full bg-[var(--color-primary)]/10 px-2 py-0.5 text-[10px] font-bold text-[var(--color-primary)]">
+                      <Layers className="h-2.5 w-2.5" aria-hidden="true" />
+                      {solvedBranches}/{branches.length} Kasus
+                    </span>
+                  </div>
                   <div className="flex items-center gap-0.5">
                     {[1, 2, 3].map((s) => (
                       <Star

@@ -1,4 +1,9 @@
-import type { MissionDefinition, SkillAxis } from "@/lib/engine/types";
+import type {
+  MissionDefinition,
+  SkillAxis,
+  SkillTierLevel,
+  StudioLearningMode,
+} from "@/lib/engine/types";
 import { DEEP_LESSONS_BY_MISSION_ID } from "./deep-lessons";
 
 export interface TierMeta {
@@ -2858,4 +2863,28 @@ export function getSkillAxisSummary(weights: Partial<Record<SkillAxis, number>>)
   return Object.entries(weights)
     .map(([k, v]) => `${k} (${Math.round((v ?? 0) * 100)}%)`)
     .join(" · ");
+}
+
+export function getStarterMissionForTier(tier: SkillTierLevel): MissionDefinition {
+  const guided = MISSIONS.find((m) => m.tier === tier && m.mode === "guided");
+  if (guided) return guided;
+  return MISSIONS.find((m) => m.tier === tier) ?? MISSIONS[0];
+}
+
+export function getMissionHref(
+  mission: Pick<MissionDefinition, "mode" | "tier" | "slug">,
+  studioMode?: StudioLearningMode,
+  branchNumber?: number
+): string {
+  const base =
+    mission.mode === "clinic"
+      ? `/clinic/${mission.slug}`
+      : mission.mode === "capstone"
+        ? `/capstone/${mission.slug}`
+        : `/learn/${mission.tier}/${mission.slug}`;
+  const params = new URLSearchParams();
+  if (studioMode) params.set("mode", studioMode);
+  if (branchNumber && branchNumber > 1) params.set("branch", String(branchNumber));
+  const qs = params.toString();
+  return qs ? `${base}?${qs}` : base;
 }

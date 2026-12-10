@@ -10,13 +10,21 @@ import React, {
   useState,
 } from "react";
 import { MISSIONS } from "@/data/curriculum";
+import { ALL_CURATED_CASE_IDS, getBranchesForMission } from "@/data/mission-branches";
 import { scheduleFsrsReview, type DrillQuality, type FsrsItem } from "@/lib/engine/fsrs-lite";
 import {
   computeLevelInfo,
   computeSkillRadar,
   computeStreaksFromActivity,
 } from "@/lib/engine/skill-radar";
-import type { SkillAxis, UserPreferences, WorkbookSnapshot } from "@/lib/engine/types";
+import type {
+  LearnerProfile,
+  SkillAxis,
+  SkillTierLevel,
+  StudioLearningMode,
+  UserPreferences,
+  WorkbookSnapshot,
+} from "@/lib/engine/types";
 import {
   getBarcellDb,
   hashWorkbookSnapshot,
@@ -39,6 +47,10 @@ export type SyncStatus = "local" | "syncing" | "synced" | "error";
 interface BarcellStoreValue {
   hydrated: boolean;
   preferences: UserPreferences;
+  learnerProfile: LearnerProfile;
+  tierPickerOpen: boolean;
+  setTierPickerOpen: (open: boolean) => void;
+  updateLearnerProfile: (patch: Partial<LearnerProfile>) => void;
   progress: Record<string, LocalMissionProgress>;
   workbooks: Record<string, LocalWorkbookDraft>;
   drillItems: Record<string, FsrsItem>;
@@ -52,6 +64,9 @@ interface BarcellStoreValue {
   skillRadar: Record<SkillAxis, number>;
   totalStars: number;
   maxStars: number;
+  completedCasesCount: number;
+  totalCasesCount: number;
+  completedSubchaptersCount: number;
   syncStatus: SyncStatus;
   cloudUserEmail: string | null;
   supabaseAvailable: boolean;
@@ -82,6 +97,33 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   reducedMotion: false,
   displayName: "Fatkhul Barri",
 };
+
+export const DEFAULT_LEARNER_PROFILE: LearnerProfile = {
+  onboardingCompleted: false,
+  selectedTier: 0,
+  preferredMode: "tutorial",
+};
+
+export function sanitizeLearnerProfile(raw: Partial<LearnerProfile>): LearnerProfile {
+  const tier =
+    typeof raw.selectedTier === "number" &&
+    Number.isInteger(raw.selectedTier) &&
+    raw.selectedTier >= 0 &&
+    raw.selectedTier <= 5
+      ? (raw.selectedTier as SkillTierLevel)
+      : DEFAULT_LEARNER_PROFILE.selectedTier;
+  const preferredMode: StudioLearningMode =
+    raw.preferredMode === "challenge" ? "challenge" : "tutorial";
+  return {
+    onboardingCompleted:
+      typeof raw.onboardingCompleted === "boolean"
+        ? raw.onboardingCompleted
+        : DEFAULT_LEARNER_PROFILE.onboardingCompleted,
+    selectedTier: tier,
+    preferredMode,
+    ...(typeof raw.updatedAt === "string" ? { updatedAt: raw.updatedAt } : {}),
+  };
+}
 
 export function sanitizePreferences(raw: Partial<UserPreferences>): UserPreferences {
   const updatedAtMs = parseIsoTimestampMs(raw.updatedAt);
@@ -266,6 +308,8 @@ function todayIsoKey(): string {
 export function BarcellStoreProvider({ children }: { children: React.ReactNode }) {
   const [hydrated, setHydrated] = useState(false);
   const [preferences, setPreferences] = useState<UserPreferences>(DEFAULT_PREFERENCES);
+  const [learnerProfile, setLearnerProfile] = useState<LearnerProfile>(DEFAULT_LEARNER_PROFILE);
+  const [tierPickerOpen, setTierPickerOpen] = useState(false);
   const preferencesRef = useRef<UserPreferences>(DEFAULT_PREFERENCES);
   const syncInFlightRef = useRef(false);
   const [progress, setProgress] = useState<Record<string, LocalMissionProgress>>({});
@@ -321,6 +365,10 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
         if (savedBonus) setPlacementBonus(JSON.parse(savedBonus));
         const savedLabs = window.localStorage.getItem("barcell_completed_labs");
         if (savedLabs) setCompletedLabs(JSON.parse(savedLabs));
+        const savedProfile = window.localStorage.getItem("barcell_learner_profile");
+        if (savedProfile) {
+          setLearnerProfile(sanitizeLearnerProfile(JSON.parse(savedProfile)));
+        }
       } catch {
         // Fallback gracefully in restricted browsing contexts
       } finally {
@@ -373,6 +421,24 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
     preferencesRef.current = next;
     setPreferences(next);
     getBarcellDb()?.preferences.put({ id: "me", ...next }).catch(() => {});
+  }, []);
+
+  const updateLearnerProfile = useCallback((patch: Partial<LearnerProfile>) => {
+    setLearnerProfile((prev) => {
+      const next = sanitizeLearnerProfile({
+        ...prev,
+        ...patch,
+        updatedAt: new Date().toISOString(),
+      });
+      if (typeof window !== "undefined") {
+        try {
+          window.localStorage.setItem("barcell_learner_profile", JSON.stringify(next));
+        } catch {
+          // Ignore storage quota issues
+        }
+      }
+      return next;
+    });
   }, []);
 
   const recordMissionResult = useCallback(
@@ -587,6 +653,7 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
         version: "barcell-v2",
         exportedAt: new Date().toISOString(),
         preferences,
+        learnerProfile,
         progress,
         workbooks,
         drillItems,
@@ -603,6 +670,7 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
     completedLabs,
     dojoRecords,
     drillItems,
+    learnerProfile,
     placementBonus,
     preferences,
     progress,
@@ -619,6 +687,13 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
         preferencesRef.current = nextPrefs;
         setPreferences(nextPrefs);
         db?.preferences.put({ id: "me", ...nextPrefs }).catch(() => {});
+      }
+      if (isPlainRecord(parsed.learnerProfile)) {
+        const nextProfile = sanitizeLearnerProfile(parsed.learnerProfile as Partial<LearnerProfile>);
+        setLearnerProfile(nextProfile);
+        if (typeof window !== "undefined") {
+          window.localStorage.setItem("barcell_learner_profile", JSON.stringify(nextProfile));
+        }
       }
       if (isPlainRecord(parsed.progress)) {
         const nextProgress = parsed.progress as Record<string, LocalMissionProgress>;
@@ -685,6 +760,7 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
     if (typeof window !== "undefined") {
       window.localStorage.removeItem("barcell_placement_bonus");
       window.localStorage.removeItem("barcell_completed_labs");
+      window.localStorage.removeItem("barcell_learner_profile");
     }
     setProgress({});
     setWorkbooks({});
@@ -693,6 +769,7 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
     setActivityLog({});
     setPlacementBonus({});
     setCompletedLabs([]);
+    setLearnerProfile(DEFAULT_LEARNER_PROFILE);
   }, []);
 
   const xpTotal = useMemo(() => {
@@ -722,19 +799,62 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
       ...placementBonus,
       speed_shortcuts: Math.max(placementBonus.speed_shortcuts ?? 0, Math.round(dojoTopAcc * 0.85)),
     };
-    return computeSkillRadar(MISSIONS, progress, mergedBonus);
+    // Roll up best stars across all branches of each sub-chapter so practicing harder branches boosts Skill Radar!
+    const rolledUpProgress: Record<string, { missionId: string; bestStars: 0 | 1 | 2 | 3; lastAttemptAt?: string }> = {};
+    for (const m of MISSIONS) {
+      const branches = getBranchesForMission(m.id);
+      let bestStars: 0 | 1 | 2 | 3 = 0;
+      let latestAt: string | undefined;
+      for (const br of branches) {
+        const p = progress[br.mission.id];
+        if (p) {
+          if (p.bestStars > bestStars) bestStars = p.bestStars;
+          if (!latestAt || p.lastAttemptAt > latestAt) latestAt = p.lastAttemptAt;
+        }
+      }
+      if (bestStars > 0) {
+        rolledUpProgress[m.id] = { missionId: m.id, bestStars, lastAttemptAt: latestAt };
+      }
+    }
+    return computeSkillRadar(MISSIONS, rolledUpProgress, mergedBonus);
   }, [dojoRecords, placementBonus, progress]);
 
+  const curatedCaseSet = useMemo(() => new Set(ALL_CURATED_CASE_IDS), []);
   const totalStars = useMemo(
-    () => Object.values(progress).reduce((acc, p) => acc + p.bestStars, 0),
+    () =>
+      Object.values(progress).reduce(
+        (acc, p) => acc + (curatedCaseSet.has(p.missionId) ? p.bestStars : 0),
+        0
+      ),
+    [curatedCaseSet, progress]
+  );
+  const totalCasesCount = ALL_CURATED_CASE_IDS.length;
+  const maxStars = totalCasesCount * 3;
+
+  const completedCasesCount = useMemo(
+    () =>
+      Object.values(progress).filter(
+        (p) => curatedCaseSet.has(p.missionId) && p.bestStars >= 1
+      ).length,
+    [curatedCaseSet, progress]
+  );
+
+  const completedSubchaptersCount = useMemo(
+    () =>
+      MISSIONS.filter((m) =>
+        getBranchesForMission(m.id).some((br) => (progress[br.mission.id]?.bestStars ?? 0) >= 1)
+      ).length,
     [progress]
   );
-  const maxStars = MISSIONS.length * 3;
 
   const value = useMemo<BarcellStoreValue>(
     () => ({
       hydrated,
       preferences,
+      learnerProfile,
+      tierPickerOpen,
+      setTierPickerOpen,
+      updateLearnerProfile,
       progress,
       workbooks,
       drillItems,
@@ -748,6 +868,9 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
       skillRadar,
       totalStars,
       maxStars,
+      completedCasesCount,
+      totalCasesCount,
+      completedSubchaptersCount,
       syncStatus,
       cloudUserEmail,
       supabaseAvailable,
@@ -767,13 +890,16 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
     [
       activityLog,
       cloudUserEmail,
+      completedCasesCount,
       completedLabs,
+      completedSubchaptersCount,
       dojoRecords,
       drillItems,
       exportLocalBackupJson,
       hydrated,
       importLocalBackupJson,
       lastSyncMessage,
+      learnerProfile,
       levelInfo,
       maxStars,
       placementBonus,
@@ -790,8 +916,11 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
       streaks,
       supabaseAvailable,
       syncStatus,
+      tierPickerOpen,
+      totalCasesCount,
       totalStars,
       triggerCloudSync,
+      updateLearnerProfile,
       updatePreferences,
       workbooks,
       xpTotal,
