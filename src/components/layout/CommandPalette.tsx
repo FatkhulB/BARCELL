@@ -54,6 +54,15 @@ export function CommandPalette() {
 
   if (!open) return null;
 
+  const urlMode =
+    typeof window !== "undefined"
+      ? new URLSearchParams(window.location.search).get("mode")
+      : null;
+  const effectiveStudioMode =
+    urlMode === "tutorial" || urlMode === "challenge"
+      ? urlMode
+      : learnerProfile.preferredMode;
+
   const go = (href: string) => {
     setOpen(false);
     router.push(href);
@@ -109,9 +118,13 @@ export function CommandPalette() {
               </Command.Item>
               <Command.Item
                 onSelect={() => {
-                  updateLearnerProfile({
-                    preferredMode: learnerProfile.preferredMode === "tutorial" ? "challenge" : "tutorial",
-                  });
+                  const nextMode = effectiveStudioMode === "tutorial" ? "challenge" : "tutorial";
+                  updateLearnerProfile({ preferredMode: nextMode });
+                  if (typeof window !== "undefined") {
+                    window.dispatchEvent(
+                      new CustomEvent("barcell:studio-mode-change", { detail: nextMode })
+                    );
+                  }
                   setOpen(false);
                 }}
                 className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm text-[var(--color-foreground)] aria-selected:bg-[var(--color-muted)]"
@@ -119,7 +132,7 @@ export function CommandPalette() {
                 <Zap className="h-4 w-4 text-[var(--color-accent)]" />
                 <span>
                   Toggle Mode Belajar (Saat ini:{" "}
-                  {learnerProfile.preferredMode === "tutorial" ? "Mode Tutorial" : "Mode Challenge"})
+                  {effectiveStudioMode === "tutorial" ? "Mode Tutorial" : "Mode Challenge"})
                 </span>
               </Command.Item>
               <Command.Item

@@ -5352,6 +5352,48 @@ function applySeededTextDatasetMutation(
     };
   }
 
+  if (baseMissionId === "t2-tanggal-jatuh-tempo-eomonth") {
+    if (targetSheetName === "SewaKios") {
+      // Branch 2: 4 kiosk rental start dates & tenors (keep B2 !== 6 so hidden seed B2=6 always shifts C2)
+      const months = shuffleDeterministic([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], rng).slice(0, 4);
+      const tenorsB2 = [1, 2, 3, 4, 5];
+      const tenorsRest = shuffleDeterministic([2, 3, 4, 5, 6, 9, 12], rng);
+      const rowTenors = [
+        tenorsB2[Math.floor(rng() * tenorsB2.length)],
+        tenorsRest[0],
+        tenorsRest[1],
+        tenorsRest[2],
+      ];
+      for (let i = 0; i < 4; i++) {
+        const day = 2 + Math.floor(rng() * 25);
+        const aAddr = `A${i + 2}`;
+        const bAddr = `B${i + 2}`;
+        sheet.cells[aAddr] = { ...(sheet.cells[aAddr] ?? {}), raw: `=DATE(2026,${months[i]},${day})`, format: "date" };
+        sheet.cells[bAddr] = { ...(sheet.cells[bAddr] ?? {}), raw: rowTenors[i], align: "right" };
+      }
+      return { mutated: true, contextReplacements: [] };
+    }
+
+    // Branch 3 (Kabisat): preserve leap-year Feb 2028 dates while varying days/months & tenors (keep B5 !== 3 for hidden seed)
+    const d1 = 3 + Math.floor(rng() * 24);
+    const d2 = 2 + Math.floor(rng() * 23);
+    const m3 = [10, 11, 12][Math.floor(rng() * 3)];
+    const d3 = 3 + Math.floor(rng() * 24);
+    const m4 = [1, 2, 3][Math.floor(rng() * 3)];
+    const d4 = 5 + Math.floor(rng() * 22);
+    const b4Choices = [2, 3, 4, 5];
+    const b5Choices = [1, 2, 4, 5, 6];
+    sheet.cells["A2"] = { ...(sheet.cells["A2"] ?? {}), raw: `=DATE(2028,1,${d1})`, format: "date" };
+    sheet.cells["B2"] = { ...(sheet.cells["B2"] ?? {}), raw: 1, align: "right" };
+    sheet.cells["A3"] = { ...(sheet.cells["A3"] ?? {}), raw: `=DATE(2028,2,${d2})`, format: "date" };
+    sheet.cells["B3"] = { ...(sheet.cells["B3"] ?? {}), raw: 0, align: "right" };
+    sheet.cells["A4"] = { ...(sheet.cells["A4"] ?? {}), raw: `=DATE(2027,${m3},${d3})`, format: "date" };
+    sheet.cells["B4"] = { ...(sheet.cells["B4"] ?? {}), raw: b4Choices[Math.floor(rng() * b4Choices.length)], align: "right" };
+    sheet.cells["A5"] = { ...(sheet.cells["A5"] ?? {}), raw: `=DATE(2028,${m4},${d4})`, format: "date" };
+    sheet.cells["B5"] = { ...(sheet.cells["B5"] ?? {}), raw: b5Choices[Math.floor(rng() * b5Choices.length)], align: "right" };
+    return { mutated: true, contextReplacements: [] };
+  }
+
   if (baseMissionId === "clinic-spill-blocked" && targetSheetName === "SpillKota") {
     // Branch 2 (SpillKota): 7-row city list with 4 unique values (spilling C2:C5, blocked at C5)
     // A8 duplicates A5 so hidden seed A8="Medan" bumps unique count from 4 -> 5.
@@ -5382,6 +5424,7 @@ export function createDynamicMutatedBranch(
   const templateMission = templateVariant ? templateVariant.mission : baseMission;
   const targetSheet = templateMission.gradingRules.sheet ?? templateMission.initialWorkbook.activeSheet;
   const seedKey = `${baseMission.id}-dyn-${dynamicIndex}`;
+  const templateWorkbookJson = JSON.stringify(templateMission.initialWorkbook);
 
   const excludeSet = new Set<string>([
     ...templateMission.gradingRules.targetCells.map((c) => `${targetSheet}!${c}`),
@@ -5393,45 +5436,91 @@ export function createDynamicMutatedBranch(
     ),
   ]);
 
-  const mutated = mutateExamWorkbook(templateMission.initialWorkbook, seedKey, excludeSet);
-  const textMutation = applySeededTextDatasetMutation(
-    baseMission.id,
-    mutated.workbook,
-    targetSheet,
-    seedKey
-  );
   const clearCells = SPILL_BLOCKER_CELLS_BY_MISSION_ID[templateMission.id] ?? [];
-  const solvedWb = buildSolvedWorkbook(
-    mutated.workbook,
-    targetSheet,
-    templateMission.gradingRules.expectedFormulasCanonical,
-    clearCells
-  );
 
-  const evalRes = evaluateWorkbook(solvedWb, ",");
-  const evalSheet = evalRes.sheets[targetSheet];
+  let chosenInitial: WorkbookSnapshot | null = null;
+  let chosenSolved: WorkbookSnapshot | null = null;
+  let chosenTextMutation: { mutated: boolean; contextReplacements: Array<[string, string]> } = {
+    mutated: false,
+    contextReplacements: [],
+  };
 
-  // Validate that mutation didn't break any formula (e.g. IRR non-convergence or #CALC!/empty spill on FILTER threshold).
-  // If any target evaluated to error or became unexpectedly empty, fall back cleanly to unmutated template workbook!
-  const hasError = templateMission.gradingRules.targetCells.some((tc) => {
-    const cell = evalSheet?.cells[tc];
-    const templateExp = templateMission.gradingRules.expectedValues[tc];
-    if (!cell || cell.isError) return true;
-    if (templateExp !== null && templateExp !== undefined && (cell.value === null || cell.value === undefined)) {
-      return true;
+  // Deterministic bounded retry loop ensures threshold-sensitive missions (e.g. FILTER >= 2jt, IRR)
+  // never fall back to an identical unmutated template workbook.
+  for (let attempt = 0; attempt < 12; attempt++) {
+    const attemptSeed = attempt === 0 ? seedKey : `${seedKey}-r${attempt}`;
+    const mutated = mutateExamWorkbook(templateMission.initialWorkbook, attemptSeed, excludeSet);
+    const textMutation = applySeededTextDatasetMutation(
+      baseMission.id,
+      mutated.workbook,
+      targetSheet,
+      attemptSeed
+    );
+
+    if (JSON.stringify(mutated.workbook) === templateWorkbookJson) {
+      continue;
     }
-    return false;
-  });
 
-  const finalInitial = hasError ? cloneWorkbook(templateMission.initialWorkbook) : mutated.workbook;
-  const finalSolved = hasError
-    ? buildSolvedWorkbook(
-        finalInitial,
-        targetSheet,
-        templateMission.gradingRules.expectedFormulasCanonical,
-        clearCells
-      )
-    : solvedWb;
+    const solvedWb = buildSolvedWorkbook(
+      mutated.workbook,
+      targetSheet,
+      templateMission.gradingRules.expectedFormulasCanonical,
+      clearCells
+    );
+    const evalRes = evaluateWorkbook(solvedWb, ",");
+    const evalSheet = evalRes.sheets[targetSheet];
+
+    const hasError = templateMission.gradingRules.targetCells.some((tc) => {
+      const cell = evalSheet?.cells[tc];
+      const templateExp = templateMission.gradingRules.expectedValues[tc];
+      if (!cell || cell.isError) return true;
+      if (
+        templateExp !== null &&
+        templateExp !== undefined &&
+        (cell.value === null || cell.value === undefined)
+      ) {
+        return true;
+      }
+      return false;
+    });
+
+    if (hasError) continue;
+
+    // Also confirm hidden test seeds evaluate cleanly without introducing errors/nulls
+    const hasSeedError = templateMission.gradingRules.hiddenTestSeeds.some((s) => {
+      const patched = cloneWorkbook(solvedWb);
+      const pSheet = patched.sheets.find((sh) => sh.name === (s.sheet ?? targetSheet));
+      if (pSheet) {
+        for (const [addr, v] of Object.entries(s.cellPatches)) {
+          pSheet.cells[addr] = { ...(pSheet.cells[addr] ?? {}), raw: v };
+        }
+      }
+      const pTarget = evaluateWorkbook(patched, ",").sheets[targetSheet];
+      return Object.keys(s.expectedValues).some((checkCell) => {
+        const c = pTarget?.cells[checkCell];
+        return !c || c.isError || c.value === null || c.value === undefined;
+      });
+    });
+
+    if (hasSeedError) continue;
+
+    chosenInitial = mutated.workbook;
+    chosenSolved = solvedWb;
+    chosenTextMutation = textMutation;
+    break;
+  }
+
+  const usedFallback = chosenInitial === null || chosenSolved === null;
+  const finalInitial: WorkbookSnapshot =
+    chosenInitial ?? cloneWorkbook(templateMission.initialWorkbook);
+  const finalSolved: WorkbookSnapshot =
+    chosenSolved ??
+    buildSolvedWorkbook(
+      finalInitial,
+      targetSheet,
+      templateMission.gradingRules.expectedFormulasCanonical,
+      clearCells
+    );
   const finalEval = evaluateWorkbook(finalSolved, ",");
   const finalEvalSheet = finalEval.sheets[targetSheet];
 
@@ -5461,7 +5550,7 @@ export function createDynamicMutatedBranch(
   const forbiddenNums = new Set<number>(
     templateMission.gradingRules.astChecks.forbiddenNumericLiterals ?? []
   );
-  if (!hasError) {
+  if (!usedFallback) {
     const tSheet = finalInitial.sheets.find((s) => s.name === targetSheet);
     if (tSheet) {
       for (const cell of Object.values(tSheet.cells)) {
@@ -5473,8 +5562,8 @@ export function createDynamicMutatedBranch(
   }
 
   let updatedBusinessContext = templateMission.businessContextMd;
-  if (!hasError && textMutation.contextReplacements.length > 0) {
-    for (const [oldStr, newStr] of textMutation.contextReplacements) {
+  if (!usedFallback && chosenTextMutation.contextReplacements.length > 0) {
+    for (const [oldStr, newStr] of chosenTextMutation.contextReplacements) {
       if (oldStr && updatedBusinessContext.includes(oldStr)) {
         updatedBusinessContext = updatedBusinessContext.replaceAll(oldStr, newStr);
       }
@@ -5511,8 +5600,8 @@ export function createDynamicMutatedBranch(
     parentMissionId: baseMission.id,
     branchIndex: dynamicIndex,
     difficultyLabel: "Latihan Dinamis",
-    complexityNoteId: textMutation.mutated
-      ? `Dataset teks & kasus acak terverifikasi #${dynamicIndex} dengan data bisnis baru agar muscle memory rumus makin kuat!`
+    complexityNoteId: chosenTextMutation.mutated
+      ? `Dataset kasus acak terverifikasi #${dynamicIndex} dengan data bisnis baru agar muscle memory rumus makin kuat!`
       : `Dataset acak terverifikasi #${dynamicIndex} dengan angka bisnis baru agar muscle memory rumus makin kuat!`,
     isDynamic: true,
     mission: dynamicMission,

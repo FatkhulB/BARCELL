@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   AlertTriangle,
   BookOpen,
@@ -14,10 +14,20 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import { canonicalToLocalized } from "@/lib/engine/regional-lexer";
+import { canonicalToLocalized, localizeEmbeddedFormulas } from "@/lib/engine/regional-lexer";
 import { maskFormulaSpoilersForChallenge } from "@/lib/engine/tutorial-engine";
 import type { ArgSeparator, DeepLessonSpec } from "@/lib/engine/types";
 import { cn } from "@/lib/utils";
+
+function isFormulaLikeExcelRef(refText: string): boolean {
+  const trimmed = refText.trim();
+  if (!trimmed) return false;
+  // Function syntax like `FILTER(A2:C7, C2:C7="Lunas")`, `EOMONTH(A2, B2)`, `COUNTA(D2#)`, `PROPER(...)`
+  if (/[A-Za-z][A-Za-z0-9_.]*\s*\(/.test(trimmed)) return true;
+  // Explicit formula starting with '='
+  if (trimmed.startsWith("=")) return true;
+  return false;
+}
 
 function ConceptSections({
   lesson,
@@ -81,10 +91,17 @@ function ConceptSections({
                     {v.symbol}
                   </td>
                   <td className="py-1.5 pr-2 text-[var(--color-muted-foreground)]">
-                    {v.meaningId}
+                    {safeProse(v.meaningId)}
                   </td>
                   <td className="tabular-cell py-1.5 font-semibold text-[var(--color-foreground)]">
-                    {v.excelRef}
+                    {spoilerShield && isFormulaLikeExcelRef(v.excelRef) ? (
+                      <span className="inline-flex items-center gap-1 rounded bg-[var(--color-accent)]/12 px-1.5 py-0.5 font-sans text-[10px] font-bold text-[var(--color-accent)]">
+                        <Lock className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                        <span>Dikunci (Challenge)</span>
+                      </span>
+                    ) : (
+                      localizeEmbeddedFormulas(v.excelRef, sep)
+                    )}
                   </td>
                 </tr>
               ))}
@@ -286,6 +303,15 @@ export function DeepConceptPanel({
   onStartPractice?: () => void;
 }) {
   const [modalOpen, setModalOpen] = useState(false);
+
+  useEffect(() => {
+    if (!modalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setModalOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [modalOpen]);
 
   return (
     <div className="space-y-3">

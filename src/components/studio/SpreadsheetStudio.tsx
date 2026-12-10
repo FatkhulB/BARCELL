@@ -186,6 +186,7 @@ export function SpreadsheetStudio({
   const [studioMode, setStudioMode] = useState<StudioLearningMode>(
     isMockExam ? "challenge" : "tutorial"
   );
+  const isTutorialActive = !isMockExam && studioMode === "tutorial";
   const modeUserExplicitRef = useRef(false);
   const hydratedProfileSeenRef = useRef(false);
   const lastProfileUpdatedAtRef = useRef<string | undefined>(learnerProfile.updatedAt);
@@ -301,6 +302,51 @@ export function SpreadsheetStudio({
     syncModeUrlParam,
   ]);
 
+  // Listen for explicit global mode switches (Command Palette / Tier Onboarding) and browser Back/Forward (?mode=, ?branch=)
+  useEffect(() => {
+    if (typeof window === "undefined" || isMockExam) return;
+
+    const onStudioModeEvent = (evt: Event) => {
+      const nextMode = (evt as CustomEvent<StudioLearningMode>).detail;
+      if (nextMode !== "tutorial" && nextMode !== "challenge") return;
+      modeUserExplicitRef.current = true;
+      setStudioMode(nextMode);
+      syncModeUrlParam(nextMode);
+      if (nextMode === "challenge") {
+        setChallengeSeconds(0);
+      } else {
+        setManualTutorialStepIdx(null);
+      }
+    };
+
+    const onPopState = () => {
+      const params = new URLSearchParams(window.location.search);
+      const qBranch = Number.parseInt(params.get("branch") ?? "", 10);
+      if (Number.isInteger(qBranch) && qBranch >= 1 && qBranch <= curatedBranches.length) {
+        setActiveBranchIdx(qBranch - 1);
+      } else {
+        setActiveBranchIdx(0);
+      }
+      const qMode = params.get("mode");
+      if (qMode === "tutorial" || qMode === "challenge") {
+        modeUserExplicitRef.current = true;
+        setStudioMode(qMode);
+        if (qMode === "challenge") {
+          setChallengeSeconds(0);
+        } else {
+          setManualTutorialStepIdx(null);
+        }
+      }
+    };
+
+    window.addEventListener("barcell:studio-mode-change", onStudioModeEvent);
+    window.addEventListener("popstate", onPopState);
+    return () => {
+      window.removeEventListener("barcell:studio-mode-change", onStudioModeEvent);
+      window.removeEventListener("popstate", onPopState);
+    };
+  }, [curatedBranches.length, isMockExam, syncModeUrlParam]);
+
   const handleSwitchStudioMode = useCallback(
     (nextMode: StudioLearningMode) => {
       if (isMockExam) return;
@@ -371,6 +417,7 @@ export function SpreadsheetStudio({
   const [clinicAnswerIdx, setClinicAnswerIdx] = useState<number | null>(null);
   const [leftTab, setLeftTab] = useState<"practice" | "theory">("practice");
 
+  const studioRootRef = useRef<HTMLDivElement>(null);
   const formulaInputRef = useRef<HTMLInputElement>(null);
   const briefPaneRef = useRef<HTMLDivElement>(null);
   const sheetTabsRef = useRef<HTMLDivElement>(null);
@@ -669,10 +716,13 @@ export function SpreadsheetStudio({
       }
       setActiveCell(originAddr);
       setSelectionEnd(destAddr);
-      playTactileSound("step_pass", preferences.audioEnabled);
+      // In Mode Tutorial, let the tutorial auto-advance watcher emit the single step_pass chime
+      if (!isTutorialActive) {
+        playTactileSound("step_pass", preferences.audioEnabled);
+      }
       setLiveAnnouncement(`Autofill dari ${originAddr} hingga ${destAddr} selesai.`);
     },
-    [activeSheet, preferences.audioEnabled, pushWorkbookMutation, workbook]
+    [activeSheet, isTutorialActive, preferences.audioEnabled, pushWorkbookMutation, workbook]
   );
 
   const handleDoubleClickFillHandle = useCallback(
@@ -979,8 +1029,6 @@ export function SpreadsheetStudio({
   }, [evaluated.sheets, mission]);
 
   // Mode Tutorial: full cell-by-cell walkthrough plan + Shadow Font map + Autofill highlights
-  const isTutorialActive = !isMockExam && studioMode === "tutorial";
-
   const tutorialPlan = useMemo(() => {
     if (!isTutorialActive) return [];
     return buildTutorialPlan(mission, workbook, evaluated, sep);
@@ -1031,6 +1079,19 @@ export function SpreadsheetStudio({
 
   const activeTutorialStep = tutorialPlan[activeTutorialStepIdx] ?? null;
 
+  const returnFocusToGrid = useCallback(() => {
+    formulaInputRef.current?.blur();
+    if (isMobileViewport) return;
+    const grids = studioRootRef.current?.querySelectorAll<HTMLElement>('[role="grid"]');
+    if (!grids) return;
+    for (const gridEl of grids) {
+      if (gridEl.offsetParent !== null) {
+        gridEl.focus({ preventScroll: true });
+        break;
+      }
+    }
+  }, [isMobileViewport]);
+
   // Keep focus on activeTutorialStep.targetCell when committing in Mode Tutorial so a typo/incomplete
   // formula doesn't whiplash the cursor away, while a valid formula cleanly auto-advances via effect.
   const handleCommitFromEditor = useCallback(() => {
@@ -1042,6 +1103,7 @@ export function SpreadsheetStudio({
       editedSheet === activeTutorialStep.sheetName &&
       editedCell === activeTutorialStep.targetCell;
     commitDraft(stayingOnTutorialTarget ? undefined : "down");
+    returnFocusToGrid();
   }, [
     activeCell,
     activeSheet,
@@ -1049,6 +1111,7 @@ export function SpreadsheetStudio({
     commitDraft,
     editingOrigin,
     isTutorialActive,
+    returnFocusToGrid,
   ]);
 
   // Keep Ctrl+D / Fill Down aware of vertical, horizontal, & 2D tutorial autofill ranges
@@ -1175,18 +1238,34 @@ export function SpreadsheetStudio({
     updateLearnerProfile({ preferredMode: "challenge" });
     syncModeUrlParam("challenge");
     const resetWb = cloneWorkbook(mission.initialWorkbook);
+    const firstTarget =
+      SPILL_BLOCKER_CELLS_BY_MISSION_ID[mission.id]?.[0] ??
+      mission.gradingRules.targetCells[0] ??
+      "A1";
     setWorkbook(resetWb);
     setUndoStack([]);
     setRedoStack([]);
+    setActiveSheet(resetWb.activeSheet);
+    setActiveCell(firstTarget);
+    setSelectionEnd(firstTarget);
     setIsEditing(false);
     setEditingOrigin(null);
     setGradeResult(null);
     setShowCelebration(false);
+    setSenseiOpen(false);
+    setSenseiStage(0);
+    setSenseiHints([]);
+    setClinicAnswerIdx(null);
+    setManualTutorialStepIdx(null);
     setChallengeSeconds(0);
+    prevCompletedCountRef.current = 0;
+    userMutatedRef.current = false;
     setRevision((r) => r + 1);
     persistWorkbookSnapshot(resetWb);
     playTactileSound("tick", preferences.audioEnabled);
   }, [
+    mission.gradingRules.targetCells,
+    mission.id,
     mission.initialWorkbook,
     persistWorkbookSnapshot,
     preferences.audioEnabled,
@@ -1207,10 +1286,9 @@ export function SpreadsheetStudio({
       });
       setDraftValue("");
       setCursorPos(0);
-      playTactileSound("step_pass", preferences.audioEnabled);
       setLiveAnnouncement(`Sel penghalang ${cellAddr} berhasil dikosongkan.`);
     },
-    [activeSheet, preferences.audioEnabled, pushWorkbookMutation]
+    [activeSheet, pushWorkbookMutation]
   );
 
   const bariState = useMemo<{ mood: BariMood; message: string }>(() => {
@@ -1910,12 +1988,27 @@ export function SpreadsheetStudio({
             type="button"
             onClick={() => {
               const resetWb = cloneWorkbook(mission.initialWorkbook);
+              const firstTarget =
+                SPILL_BLOCKER_CELLS_BY_MISSION_ID[mission.id]?.[0] ??
+                mission.gradingRules.targetCells[0] ??
+                "A1";
               setWorkbook(resetWb);
               setUndoStack([]);
               setRedoStack([]);
+              setActiveSheet(resetWb.activeSheet);
+              setActiveCell(firstTarget);
+              setSelectionEnd(firstTarget);
               setIsEditing(false);
               setEditingOrigin(null);
               setGradeResult(null);
+              setSenseiOpen(false);
+              setSenseiStage(0);
+              setSenseiHints([]);
+              setClinicAnswerIdx(null);
+              setManualTutorialStepIdx(null);
+              setChallengeSeconds(0);
+              prevCompletedCountRef.current = 0;
+              userMutatedRef.current = false;
               setRevision((r) => r + 1);
               persistWorkbookSnapshot(resetWb);
             }}
@@ -1965,6 +2058,7 @@ export function SpreadsheetStudio({
           if (originSheet && originSheet !== activeSheet) {
             setActiveSheet(originSheet);
           }
+          returnFocusToGrid();
         }}
         onCycleF4={handleCycleF4}
         onJumpAddress={(addr) => {
@@ -2182,7 +2276,7 @@ export function SpreadsheetStudio({
   );
 
   return (
-    <div className="flex h-[calc(100dvh-3.5rem)] flex-col overflow-hidden">
+    <div ref={studioRootRef} className="flex h-[calc(100dvh-3.5rem)] flex-col overflow-hidden">
       {/* Screen-reader live region (WCAG 2.2 AA) */}
       <div className="sr-only" aria-live="polite" aria-atomic="true">
         {liveAnnouncement}

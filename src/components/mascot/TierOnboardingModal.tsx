@@ -103,11 +103,19 @@ export function TierOnboardingModal() {
   const [selectedTier, setSelectedTier] = useState<SkillTierLevel>(learnerProfile.selectedTier);
   const [selectedMode, setSelectedMode] = useState<StudioLearningMode>(learnerProfile.preferredMode);
 
-  // Sync local draft whenever modal opens
+  // Sync local draft whenever modal opens (respect active studio ?mode= query if present)
   useEffect(() => {
     if (tierPickerOpen) {
       setSelectedTier(learnerProfile.selectedTier);
-      setSelectedMode(learnerProfile.preferredMode);
+      const urlMode =
+        typeof window !== "undefined"
+          ? new URLSearchParams(window.location.search).get("mode")
+          : null;
+      setSelectedMode(
+        urlMode === "tutorial" || urlMode === "challenge"
+          ? urlMode
+          : learnerProfile.preferredMode
+      );
     }
   }, [learnerProfile.preferredMode, learnerProfile.selectedTier, tierPickerOpen]);
 
@@ -146,6 +154,11 @@ export function TierOnboardingModal() {
       selectedTier,
       preferredMode: selectedMode,
     });
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent("barcell:studio-mode-change", { detail: selectedMode })
+      );
+    }
     setTierPickerOpen(false);
     router.push(getMissionHref(starterMission, selectedMode));
   };
@@ -153,8 +166,6 @@ export function TierOnboardingModal() {
   const handleDismissExplore = () => {
     updateLearnerProfile({
       onboardingCompleted: true,
-      selectedTier,
-      preferredMode: selectedMode,
     });
     setTierPickerOpen(false);
   };

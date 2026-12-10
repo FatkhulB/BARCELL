@@ -210,6 +210,29 @@ describe("Barcell Branching Curriculum (87 Curated Cases + Dynamic Generator)", 
     for (const cAddr of ["C2", "C3", "C4", "C5", "C6"]) {
       expect(Number(trimDyn4.gradingRules.expectedValues[cAddr])).toBeGreaterThan(0);
     }
+
+    // Verify threshold-sensitive & date-formula missions stay distinct and ★3-solvable across indices 4..15
+    for (const stressId of ["t2-tanggal-jatuh-tempo-eomonth", "t4-dynamic-filter-sort"]) {
+      const stressBase = MISSIONS.find((m) => m.id === stressId)!;
+      const stressBranches = getBranchesForMission(stressBase.id);
+      for (let idx = 4; idx <= 15; idx++) {
+        const dyn = createDynamicMutatedBranch(stressBase, idx).mission;
+        const tmpl = idx % 2 === 0 ? stressBranches[2].mission : stressBranches[1].mission;
+        expect(
+          JSON.stringify(dyn.initialWorkbook),
+          `Dynamic #${idx} for ${stressId} must not fall back to identical template`
+        ).not.toBe(JSON.stringify(tmpl.initialWorkbook));
+
+        const wb = cloneWorkbook(dyn.initialWorkbook);
+        const sheetName = dyn.gradingRules.sheet ?? wb.activeSheet;
+        const sheet = wb.sheets.find((s) => s.name === sheetName)!;
+        for (const [addr, formula] of Object.entries(dyn.gradingRules.expectedFormulasCanonical)) {
+          sheet.cells[addr] = { ...(sheet.cells[addr] ?? {}), raw: formula };
+        }
+        const grade = gradeMissionSubmission(dyn, wb, { hintsStageUsed: 0 });
+        expect(grade.stars, `Dynamic #${idx} for ${stressId} must grade to ★3`).toBe(3);
+      }
+    }
   });
 });
 
@@ -524,16 +547,24 @@ describe("Barcell Interactive Tutorial Engine & Shadow Font Matcher", () => {
     expect(ppnB2Plan[0].workedExampleId).toContain("12%");
 
     // 3. Zero Challenge Mode formula spoilers across businessContextMd, step.titleId, and step.instructionMd for ALL 87 cases
+    const extractBacktickSpans = (text: string) =>
+      text.split(/(`[^`]*`)/g).filter((_, idx) => idx % 2 === 1);
+    const hasLeakedFormulaCodeSpan = (text: string) =>
+      extractBacktickSpans(text).some((span) => {
+        const inner = span.slice(1, -1).trim();
+        if (/^=\s*(?!-?[0-9.,]+$).+/.test(inner)) return true;
+        if (/^[A-Za-z0-9_:$]+\s*=\s*(?:.*\$?[A-Za-z]{1,3}\$?\d+.*[+\-*/^]|.*[A-Za-z]+\()/.test(inner)) {
+          return true;
+        }
+        return false;
+      });
+
     const allMissions = [...MISSIONS, ...HANDCRAFTED_BRANCHES.map((b) => b.mission)];
     for (const m of allMissions) {
       const maskedCtx = maskFormulaSpoilersForChallenge(m.businessContextMd);
       expect(
-        /`\s*=\s*[^0-9.,`][^`]*`/.test(maskedCtx),
+        hasLeakedFormulaCodeSpan(maskedCtx),
         `Challenge Mode leaked formula in businessContextMd for ${m.id}: ${maskedCtx}`
-      ).toBe(false);
-      expect(
-        /`[A-Za-z0-9_:$]+\s*=\s*[^`]*(?:\$?[A-Za-z]{1,3}\$?\d+.*[+\-*/^]|[A-Za-z]+\()[^`]*`/.test(maskedCtx),
-        `Challenge Mode leaked assignment formula in businessContextMd for ${m.id}: ${maskedCtx}`
       ).toBe(false);
 
       for (const s of m.steps) {
@@ -544,11 +575,39 @@ describe("Barcell Interactive Tutorial Engine & Shadow Font Matcher", () => {
           `Challenge Mode leaked formula in step.titleId for ${m.id}/${s.id}: ${maskedTitle}`
         ).toBe(false);
         expect(
-          /`\s*=\s*[^0-9.,`][^`]*`/.test(maskedInstr),
+          hasLeakedFormulaCodeSpan(maskedInstr),
           `Challenge Mode leaked formula in step.instructionMd for ${m.id}/${s.id}: ${maskedInstr}`
         ).toBe(false);
+        expect(
+          /[A-Z]{2,}\([^)]*[A-Z]\d/.test(maskedTitle),
+          `Challenge Mode leaked unprefixed function formula in step.titleId for ${m.id}/${s.id}: ${maskedTitle}`
+        ).toBe(false);
+        expect(
+          /[A-Z]{2,}\([^)]*[A-Z]\d/.test(maskedInstr),
+          `Challenge Mode leaked unprefixed function formula in step.instructionMd for ${m.id}/${s.id}: ${maskedInstr}`
+        ).toBe(false);
       }
+      expect(
+        /[A-Z]{2,}\([^)]*[A-Z]\d/.test(maskedCtx),
+        `Challenge Mode leaked unprefixed function formula in businessContextMd for ${m.id}: ${maskedCtx}`
+      ).toBe(false);
     }
+
+    // Balanced unbackticked masking & adjacent backtick span integrity (zero half-masked fragments or tick collisions!)
+    expect(maskFormulaSpoilersForChallenge("Menulis =SUM(B2:B6)/5 — jika kosong")).toBe(
+      "Menulis [tulis rumus mandiri] — jika kosong"
+    );
+    expect(
+      maskFormulaSpoilersForChallenge('Contoh =IF(A2>10; "Ya"; "Tidak") di B2')
+    ).toBe("Contoh [tulis rumus mandiri] di B2");
+    expect(
+      maskFormulaSpoilersForChallenge("Subtotal (`E2:E6` = `B2*D2`) dan Grand Total (`E7` = `SUM(E2:E6)`)!")
+    ).toBe(
+      "Subtotal (`E2:E6` = **[tulis rumus mandiri]**) dan Grand Total (`E7` = **[tulis rumus mandiri]**)!"
+    );
+    expect(
+      maskFormulaSpoilersForChallenge("Gunakan `-PMT($F$2/12, C2*12, B2)` agar positif.")
+    ).toBe("Gunakan **[tulis rumus mandiri]** agar positif.");
 
     // Pure numeric rules/thresholds MUST remain intact for Challenge Mode solvability!
     expect(maskFormulaSpoilersForChallenge("Investasi awal `B2 = -100.000.000` dan batas `>= 90` serta selisih `=0`.")).toContain(
@@ -605,6 +664,17 @@ describe("Barcell Interactive Tutorial Engine & Shadow Font Matcher", () => {
         `DeepConceptPanel shielded mode leaked goodWayExample (${localizedGood}) for ${m.id}`
       ).toBe(false);
       expect(unescapedShielded).not.toContain("Urutan Kerja Excel");
+      // No garbled half-masked fragments like `])/5`
+      expect(unescapedShielded).not.toContain("[tulis rumus mandiri])/");
+      // Section 2 variable rows containing Excel function syntax (e.g. FILTER(A2:C7, ...), EOMONTH(A2, B2)) must be shielded
+      for (const v of m.deepLesson.mathSection.variables) {
+        if (/[A-Za-z][A-Za-z0-9_.]*\s*\(/.test(v.excelRef)) {
+          expect(
+            unescapedShielded.includes(v.excelRef),
+            `DeepConceptPanel shielded mode leaked Section 2 variable formula (${v.excelRef}) for ${m.id}`
+          ).toBe(false);
+        }
+      }
 
       // Unlocked mode (Tutorial or after gradeResult?.passed) exposes Section 3 & Section 4 Pro box
       const unlockedHtml = renderToStaticMarkup(
@@ -627,26 +697,30 @@ describe("Barcell Interactive Tutorial Engine & Shadow Font Matcher", () => {
     }
   });
 
-  it("hides Theory tab and formula teaser completely in SpreadsheetStudio during Mock Exam while showing them in standard Studio", () => {
-    const sampleMission = MISSIONS.find((m) => m.id === "t1-subtotal-ppn")!;
-    const mockExamHtml = renderToStaticMarkup(
-      React.createElement(
-        BarcellStoreProvider,
-        null,
-        React.createElement(SpreadsheetStudio, {
-          mission: sampleMission,
-          isMockExam: true,
-        })
-      )
-    );
-    expect(mockExamHtml).not.toContain("Materi &amp; Matematika");
-    expect(mockExamHtml).not.toContain("Rumus &amp; Alasan Pakai");
-    expect(mockExamHtml).not.toContain("Konsep &amp; Persamaan Matematika");
-    expect(mockExamHtml).not.toContain("Barcell Sensei (Sokratik)");
-    expect(mockExamHtml).not.toContain(
-      canonicalToLocalized(sampleMission.deepLesson.excelMapping.formulaPatternCanonical, ";")
-    );
+  it("hides Theory tab, formula teaser, and unprefixed answer formulas in SpreadsheetStudio during Mock Exam across all 3 exam tasks", () => {
+    for (const examSlug of ["t1-komisi-absolut-f4", "t2-sumifs-cabang", "t5-simulasi-kpr-pmt"]) {
+      const examMission = MISSIONS.find((m) => m.slug === examSlug)!;
+      const mockExamHtml = renderToStaticMarkup(
+        React.createElement(
+          BarcellStoreProvider,
+          null,
+          React.createElement(SpreadsheetStudio, {
+            mission: examMission,
+            isMockExam: true,
+          })
+        )
+      );
+      expect(mockExamHtml).not.toContain("Materi &amp; Matematika");
+      expect(mockExamHtml).not.toContain("Rumus &amp; Alasan Pakai");
+      expect(mockExamHtml).not.toContain("Konsep &amp; Persamaan Matematika");
+      expect(mockExamHtml).not.toContain("Barcell Sensei (Sokratik)");
+      expect(mockExamHtml).not.toContain(
+        canonicalToLocalized(examMission.deepLesson.excelMapping.formulaPatternCanonical, ";")
+      );
+      expect(mockExamHtml).not.toContain("PMT($F$2/12");
+    }
 
+    const sampleMission = MISSIONS.find((m) => m.id === "t1-subtotal-ppn")!;
     const standardHtml = renderToStaticMarkup(
       React.createElement(
         BarcellStoreProvider,

@@ -963,43 +963,214 @@ export function computeShadowOverlayState(
   };
 }
 
+const CELL_REF_TOKEN_RE =
+  /(?:^|[^A-Za-z0-9_])\$?[A-Za-z]{1,3}\$?\d+(?:#|(?::\$?[A-Za-z]{1,3}\$?\d+))?(?![A-Za-z0-9_])/;
+
+function containsCellRefToken(text: string): boolean {
+  return CELL_REF_TOKEN_RE.test(text);
+}
+
 /**
- * Masks exact Excel answer formulas in `businessContextMd`, `step.titleId`, and `step.instructionMd`
- * when Mode Challenge or Mock Exam is active — while preserving conceptual business rules & numeric thresholds
- * (such as `>= 90`, `B2 = -100.000.000`, `D2=0`, `B4 = 0`).
+ * Scans forward from an unbackticked `=` at `startIdx` consuming the full balanced formula
+ * (including nested parentheses, quoted strings, and chained arithmetic operators) without
+ * swallowing trailing sentence punctuation or leaving half-masked fragments like `])/5`.
  */
-export function maskFormulaSpoilersForChallenge(rawText: string): string {
-  // 1. Mask backticked Excel formulas `=...` (except tiny condition comparisons like `=0`)
-  let out = rawText.replace(/`\s*=\s*([^`]+)`/g, (full, expr: string) => {
-    const trimmed = expr.trim();
-    // Keep simple numeric literal threshold like `=0` (e.g. "selisih =0")
-    if (/^-?[0-9.,]+$/.test(trimmed)) return full;
-    return "**[tulis rumus mandiri]**";
-  });
+function scanBalancedFormulaFromEquals(text: string, startIdx: number): number {
+  let j = startIdx + 1;
+  let parenDepth = 0;
+  let inStr = false;
+  const opChars = "+-*/^&=<>,;";
 
-  // 2. Mask backticked range/variable formula assignments like `B6:D6 = B4-B5` or `sub = B2*C2`
-  //    (RHS contains cell reference + operator/function, NOT a plain negative number like `B2 = -100.000.000`)
-  out = out.replace(
-    /`([A-Za-z0-9_:$]+)\s*=\s*([^`]+)`/g,
-    (full, lhs: string, rhs: string) => {
-      const hasFormulaRhs =
-        /(?:\$?[A-Za-z]{1,3}\$?\d+.*[+\-*/^]|[A-Za-z][A-Za-z0-9_.]*\s*\()/.test(rhs);
-      if (!hasFormulaRhs) return full;
-      return `\`${lhs}\` **[tulis rumus mandiri]**`;
+  while (j < text.length) {
+    const c = text[j];
+    if (inStr) {
+      if (c === '"') {
+        if (text[j + 1] === '"') {
+          j += 2;
+          continue;
+        }
+        inStr = false;
+      }
+      j++;
+      continue;
     }
-  );
+    if (c === '"') {
+      inStr = true;
+      j++;
+      continue;
+    }
+    if (c === "(") {
+      parenDepth++;
+      j++;
+      continue;
+    }
+    if (c === ")") {
+      if (parenDepth === 0) break;
+      parenDepth--;
+      j++;
+      continue;
+    }
+    if (c === "\n") break;
 
-  // 3. Mask unbackticked formulas in plain headings/prose (e.g. "Tulis =B2*C2 di D2")
-  out = out.replace(
-    /(^|[\s(])=([-$A-Za-z(][^\s),;]*(?:\([^)]*\))?)/g,
-    (full, prefix: string, expr: string) => {
-      // Preserve single-character '=' explanation or plain numeric comparison
-      if (/^[0-9.,]+$/.test(expr)) return full;
-      return `${prefix}[tulis rumus mandiri]`;
+    if (parenDepth === 0) {
+      // Stop on sentence punctuation (., !, ?, :, ;) followed by space/end
+      if (/[.!?;:]/.test(c) && (j + 1 >= text.length || /\s/.test(text[j + 1]))) {
+        break;
+      }
+      if (c === "," && (j + 1 >= text.length || /\s/.test(text[j + 1]))) {
+        break;
+      }
+      if (/\s/.test(c)) {
+        let k = j;
+        while (k < text.length && /\s/.test(text[k])) k++;
+        const nextChar = text[k] ?? "";
+        const prevChar = text[j - 1] ?? "";
+        // Continue across spaces only when connecting a binary operator (e.g. `=(A - B) * (1 + C)` or `=Omzet / $B$20`)
+        if (opChars.includes(nextChar) || (opChars.includes(prevChar) && /[A-Za-z0-9_$(-]/.test(nextChar))) {
+          j++;
+          continue;
+        }
+        break;
+      }
     }
-  );
+    j++;
+  }
+
+  // Trim trailing whitespace or dangling punctuation if we exited at top level
+  while (j > startIdx + 1 && /[\s.,;:!?]/.test(text[j - 1])) {
+    j--;
+  }
+  return j;
+}
+
+function maskPlainTextSegment(segment: string): string {
+  let out = "";
+  let i = 0;
+
+  while (i < segment.length) {
+    const ch = segment[i];
+    const prev = i > 0 ? segment[i - 1] : "";
+
+    // 1. Unbackticked formula starting with '=' (e.g. `=SUM(B2:B6)/5`, `=(Subtotal - Diskon) * (1 + PPN)`)
+    const startsEqualsFormula =
+      ch === "=" &&
+      (i === 0 || /[\s(:'"]/.test(prev)) &&
+      i + 1 < segment.length &&
+      /[-$A-Za-z(]/.test(segment[i + 1]);
+
+    if (startsEqualsFormula) {
+      const end = scanBalancedFormulaFromEquals(segment, i);
+      const expr = segment.slice(i + 1, end).trim();
+      if (expr.length > 0 && !/^-?[0-9.,]+$/.test(expr)) {
+        out += "[tulis rumus mandiri]";
+        i = end;
+        continue;
+      }
+    }
+
+    // 2. Unbackticked Excel function call containing real cell/range arguments (e.g. `SORT(UNIQUE(A2:A9))`, `COUNTA(C2#)`, `NPV(E1, B2:B5)`)
+    const fnMatch = /^(-?[A-Z][A-Z0-9_.]{1,20})\(/.exec(segment.slice(i));
+    if (fnMatch && (i === 0 || /[\s('":]/.test(prev))) {
+      let j = i + fnMatch[0].length;
+      let depth = 1;
+      let inStr = false;
+      while (j < segment.length && depth > 0) {
+        const c = segment[j];
+        if (inStr) {
+          if (c === '"') {
+            if (segment[j + 1] === '"') {
+              j += 2;
+              continue;
+            }
+            inStr = false;
+          }
+        } else if (c === '"') {
+          inStr = true;
+        } else if (c === "(") {
+          depth++;
+        } else if (c === ")") {
+          depth--;
+        }
+        j++;
+      }
+      if (depth === 0) {
+        const innerArgs = segment.slice(i + fnMatch[0].length, j - 1);
+        if (containsCellRefToken(innerArgs)) {
+          out += "[tulis rumus mandiri]";
+          i = j;
+          continue;
+        }
+      }
+    }
+
+    out += ch;
+    i++;
+  }
 
   return out;
+}
+
+function maskBacktickedCodeSpan(fullSpan: string): string {
+  const inner = fullSpan.slice(1, -1);
+  const trimmed = inner.trim();
+  if (!trimmed) return fullSpan;
+
+  // 1. Backticked Excel formula starting with '=' (keep simple numeric threshold like `=0`)
+  if (/^=\s*/.test(trimmed)) {
+    const expr = trimmed.replace(/^=\s*/, "").trim();
+    if (/^-?[0-9.,]+$/.test(expr)) return fullSpan;
+    return "**[tulis rumus mandiri]**";
+  }
+
+  // 2. Backticked assignment with formula RHS like `B6:D6 = B4-B5` or `sub = B2*C2`
+  //    (preserve numeric parameter assignments like `B2 = -100.000.000` or `B4 = 0`)
+  const assignMatch = /^([A-Za-z0-9_:$]+)\s*=\s*(.+)$/.exec(trimmed);
+  if (assignMatch) {
+    const [, lhs, rhs] = assignMatch;
+    const hasFormulaRhs =
+      (containsCellRefToken(rhs) && /[+\-*/^]/.test(rhs)) ||
+      /[A-Za-z][A-Za-z0-9_.]*\s*\(/.test(rhs);
+    if (hasFormulaRhs) {
+      return `\`${lhs}\` **[tulis rumus mandiri]**`;
+    }
+    return fullSpan;
+  }
+
+  // 3. Backticked Excel function call WITHOUT leading '=' that contains real cell/range refs
+  //    (e.g. `-PMT($F$2/12, C2*12, B2)`, `UNIQUE(A2:A7)`, `SUM($C$2:C2)`, `EOMONTH(A2,B2)`, `TEXTSPLIT(A2,"/")`, `TRIM(A2)`)
+  if (/^-?[A-Za-z][A-Za-z0-9_.]*\([\s\S]+\)$/.test(trimmed) && containsCellRefToken(trimmed)) {
+    return "**[tulis rumus mandiri]**";
+  }
+
+  // 4. Backticked cell arithmetic expression WITHOUT leading '=' (e.g. `B2*D2`, `B2*C2`, `C2-B2`, `sub*(1-d)*(1+$F$1)`)
+  if (
+    containsCellRefToken(trimmed) &&
+    /[+\-*/^]/.test(trimmed) &&
+    !/^[<>]=?\s*-?[0-9.,]+$/.test(trimmed)
+  ) {
+    return "**[tulis rumus mandiri]**";
+  }
+
+  return fullSpan;
+}
+
+/**
+ * Masks exact Excel answer formulas in `businessContextMd`, `step.titleId`, `step.instructionMd`,
+ * and shielded `DeepConceptPanel` prose when Mode Challenge or Mock Exam is active — while preserving
+ * conceptual business rules & numeric thresholds (such as `>= 90`, `B2 = -100.000.000`, `=0`, `B4 = 0`).
+ *
+ * Splits on backticked code spans first so closing/opening ticks of adjacent code spans can never collide.
+ */
+export function maskFormulaSpoilersForChallenge(rawText: string): string {
+  if (!rawText) return rawText;
+  const parts = rawText.split(/(`[^`]*`)/g);
+  return parts
+    .map((part, idx) =>
+      idx % 2 === 1 && part.startsWith("`") && part.endsWith("`")
+        ? maskBacktickedCodeSpan(part)
+        : maskPlainTextSegment(part)
+    )
+    .join("");
 }
 
 /**
