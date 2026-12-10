@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   CheckCircle2,
@@ -18,6 +18,7 @@ import { mutateExamWorkbook } from "@/lib/engine/seeded-mutation";
 import { evaluateWorkbook } from "@/lib/engine/workbook-engine";
 import type { GradeResult, MissionDefinition, WorkbookSnapshot } from "@/lib/engine/types";
 import { SpreadsheetStudio } from "@/components/studio/SpreadsheetStudio";
+import { useBarcellStore } from "@/lib/storage/store";
 import { cn } from "@/lib/utils";
 
 const EXAM_BASE_SLUGS = ["t1-komisi-absolut-f4", "t2-sumifs-cabang", "t5-simulasi-kpr-pmt"];
@@ -70,6 +71,7 @@ function buildSeededExamMissions(seed: string): MissionDefinition[] {
 }
 
 export default function PersonalMockExamPage() {
+  const { skillRadar, recordMockExamResult } = useBarcellStore();
   const [seed, setSeed] = useState("BARCELL-2026-A1");
   const [started, setStarted] = useState(false);
   const [submitted, setSubmitted] = useState(false);
@@ -77,6 +79,7 @@ export default function PersonalMockExamPage() {
   const [results, setResults] = useState<Record<number, GradeResult>>({});
   const [examDrafts, setExamDrafts] = useState<Record<number, WorkbookSnapshot>>({});
   const [remainingSec, setRemainingSec] = useState(20 * 60);
+  const recordedExamRef = useRef<string | null>(null);
 
   const examTasks = useMemo(() => buildSeededExamMissions(seed), [seed]);
   const allGraded =
@@ -113,6 +116,7 @@ export default function PersonalMockExamPage() {
 
   const regenerateSeed = () => {
     const token = Math.random().toString(36).slice(2, 7).toUpperCase();
+    recordedExamRef.current = null;
     setSeed(`BARCELL-${token}`);
     setResults({});
     setExamDrafts({});
@@ -125,6 +129,24 @@ export default function PersonalMockExamPage() {
   const totalStars = Object.values(results).reduce((acc, r) => acc + r.stars, 0);
   const maxStars = examTasks.length * 3;
   const scorePct = Math.round((totalStars / Math.max(1, maxStars)) * 100);
+
+  useEffect(() => {
+    if (!started || !allGraded || examTasks.length === 0) return;
+    if (recordedExamRef.current === seed) return;
+    recordedExamRef.current = seed;
+    const starsBreakdown: Record<string, number> = {};
+    examTasks.forEach((t, i) => {
+      starsBreakdown[t.slug] = results[i]?.stars ?? 0;
+    });
+    recordMockExamResult({
+      localExamId: `exam-${seed}-${Date.now()}`,
+      seed,
+      scorePct,
+      starsBreakdown,
+      radarSnapshot: skillRadar,
+      completedAt: new Date().toISOString(),
+    });
+  }, [allGraded, examTasks, recordMockExamResult, results, scorePct, seed, skillRadar, started]);
   const mm = String(Math.floor(remainingSec / 60)).padStart(2, "0");
   const ss = String(remainingSec % 60).padStart(2, "0");
 

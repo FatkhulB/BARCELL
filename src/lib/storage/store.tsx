@@ -31,12 +31,17 @@ import {
   type StoredPreferenceRow,
 } from "./dexie-db";
 import {
+  mergeCompletedLabs,
+  mergeLearnerProfile,
+  mergeMockExamSessions,
+  mergePlacementBonus,
   mergePreferences,
   parseIsoTimestampMs,
   recomputeDeterministicXp,
   type LocalActivityDay,
   type LocalDojoRecord,
   type LocalMissionProgress,
+  type LocalMockExamSession,
   type LocalWorkbookDraft,
   type SyncStateBundle,
 } from "@/lib/sync/merge-logic";
@@ -58,6 +63,7 @@ interface BarcellStoreValue {
   activityLog: Record<string, LocalActivityDay>;
   placementBonus: Partial<Record<SkillAxis, number>>;
   completedLabs: string[];
+  mockExamSessions: LocalMockExamSession[];
   xpTotal: number;
   levelInfo: ReturnType<typeof computeLevelInfo>;
   streaks: { currentStreak: number; longestStreak: number };
@@ -83,6 +89,7 @@ interface BarcellStoreValue {
   recordDojoRun: (rec: Omit<LocalDojoRecord, "updatedAt">) => void;
   recordLabCompletion: (labId: string, axis: SkillAxis, xp?: number) => void;
   recordPlacementBonus: (scores: Partial<Record<SkillAxis, number>>) => void;
+  recordMockExamResult: (session: LocalMockExamSession) => void;
   triggerCloudSync: () => Promise<void>;
   exportLocalBackupJson: () => string;
   importLocalBackupJson: (jsonText: string) => boolean;
@@ -105,6 +112,7 @@ export const DEFAULT_LEARNER_PROFILE: LearnerProfile = {
 };
 
 export function sanitizeLearnerProfile(raw: Partial<LearnerProfile>): LearnerProfile {
+  const updatedAtMs = parseIsoTimestampMs(raw.updatedAt);
   const tier =
     typeof raw.selectedTier === "number" &&
     Number.isInteger(raw.selectedTier) &&
@@ -121,8 +129,29 @@ export function sanitizeLearnerProfile(raw: Partial<LearnerProfile>): LearnerPro
         : DEFAULT_LEARNER_PROFILE.onboardingCompleted,
     selectedTier: tier,
     preferredMode,
-    ...(typeof raw.updatedAt === "string" ? { updatedAt: raw.updatedAt } : {}),
+    ...(updatedAtMs !== null ? { updatedAt: new Date(updatedAtMs).toISOString() } : {}),
   };
+}
+
+export function applyLearnerProfilePatch(
+  prev: LearnerProfile,
+  patch: Partial<LearnerProfile>,
+  nowIso: string = new Date().toISOString()
+): LearnerProfile {
+  const explicitMs = parseIsoTimestampMs(patch.updatedAt);
+  let nextMs: number;
+  if (explicitMs !== null) {
+    nextMs = explicitMs;
+  } else {
+    const candidateMs = parseIsoTimestampMs(nowIso) ?? Date.now();
+    const prevMs = parseIsoTimestampMs(prev.updatedAt);
+    nextMs = prevMs !== null && candidateMs <= prevMs ? prevMs + 1 : candidateMs;
+  }
+  return sanitizeLearnerProfile({
+    ...prev,
+    ...patch,
+    updatedAt: new Date(nextMs).toISOString(),
+  });
 }
 
 export function sanitizePreferences(raw: Partial<UserPreferences>): UserPreferences {
@@ -311,7 +340,11 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
   const [learnerProfile, setLearnerProfile] = useState<LearnerProfile>(DEFAULT_LEARNER_PROFILE);
   const [tierPickerOpen, setTierPickerOpen] = useState(false);
   const preferencesRef = useRef<UserPreferences>(DEFAULT_PREFERENCES);
+  const learnerProfileRef = useRef<LearnerProfile>(DEFAULT_LEARNER_PROFILE);
   const syncInFlightRef = useRef(false);
+  const autoSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const initialCloudSyncDoneRef = useRef(false);
+  const localMutationVersionRef = useRef(0);
   const [progress, setProgress] = useState<Record<string, LocalMissionProgress>>({});
   const [workbooks, setWorkbooks] = useState<Record<string, LocalWorkbookDraft>>({});
   const [drillItems, setDrillItems] = useState<Record<string, FsrsItem>>({});
@@ -319,9 +352,29 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
   const [activityLog, setActivityLog] = useState<Record<string, LocalActivityDay>>({});
   const [placementBonus, setPlacementBonus] = useState<Partial<Record<SkillAxis, number>>>({});
   const [completedLabs, setCompletedLabs] = useState<string[]>([]);
+  const [mockExamSessions, setMockExamSessions] = useState<LocalMockExamSession[]>([]);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>("local");
   const [cloudUserEmail, setCloudUserEmail] = useState<string | null>(null);
   const [lastSyncMessage, setLastSyncMessage] = useState<string | null>(null);
+
+  const progressRef = useRef(progress);
+  progressRef.current = progress;
+  const workbooksRef = useRef(workbooks);
+  workbooksRef.current = workbooks;
+  const drillItemsRef = useRef(drillItems);
+  drillItemsRef.current = drillItems;
+  const dojoRecordsRef = useRef(dojoRecords);
+  dojoRecordsRef.current = dojoRecords;
+  const activityLogRef = useRef(activityLog);
+  activityLogRef.current = activityLog;
+  const placementBonusRef = useRef(placementBonus);
+  placementBonusRef.current = placementBonus;
+  const completedLabsRef = useRef(completedLabs);
+  completedLabsRef.current = completedLabs;
+  const mockExamSessionsRef = useRef(mockExamSessions);
+  mockExamSessionsRef.current = mockExamSessions;
+  const cloudUserEmailRef = useRef(cloudUserEmail);
+  cloudUserEmailRef.current = cloudUserEmail;
 
   const supabaseAvailable = isSupabaseConfigured();
 
@@ -362,12 +415,38 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
         setActivityLog(Object.fromEntries(actArr.map((a) => [a.dateKey, a])));
 
         const savedBonus = window.localStorage.getItem("barcell_placement_bonus");
-        if (savedBonus) setPlacementBonus(JSON.parse(savedBonus));
+        if (savedBonus) {
+          const parsedBonus = JSON.parse(savedBonus);
+          setPlacementBonus(parsedBonus);
+          placementBonusRef.current = parsedBonus;
+        }
         const savedLabs = window.localStorage.getItem("barcell_completed_labs");
-        if (savedLabs) setCompletedLabs(JSON.parse(savedLabs));
+        if (savedLabs) {
+          const parsedLabs = JSON.parse(savedLabs);
+          setCompletedLabs(parsedLabs);
+          completedLabsRef.current = parsedLabs;
+        }
         const savedProfile = window.localStorage.getItem("barcell_learner_profile");
         if (savedProfile) {
-          setLearnerProfile(sanitizeLearnerProfile(JSON.parse(savedProfile)));
+          const nextProfile = sanitizeLearnerProfile(JSON.parse(savedProfile));
+          const mergedInitProfile = mergeLearnerProfile(
+            learnerProfileRef.current,
+            nextProfile
+          );
+          learnerProfileRef.current = mergedInitProfile;
+          setLearnerProfile(mergedInitProfile);
+        }
+        const savedExams = window.localStorage.getItem("barcell_mock_exam_sessions");
+        if (savedExams) {
+          const parsedExams = JSON.parse(savedExams);
+          if (Array.isArray(parsedExams)) {
+            const mergedInitExams = mergeMockExamSessions(
+              parsedExams as LocalMockExamSession[],
+              mockExamSessionsRef.current
+            );
+            mockExamSessionsRef.current = mergedInitExams;
+            setMockExamSessions(mergedInitExams);
+          }
         }
       } catch {
         // Fallback gracefully in restricted browsing contexts
@@ -377,19 +456,38 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
     }
     load();
 
+    const stripAuthCodeFromUrl = () => {
+      if (typeof window === "undefined") return;
+      const url = new URL(window.location.href);
+      if (url.searchParams.has("code")) {
+        url.searchParams.delete("code");
+        window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
+      }
+    };
+
     // Listen to Supabase personal session if configured
     const sb = getBrowserSupabaseClient();
     if (sb) {
       sb.auth.getUser().then(({ data }) => {
         if (active && data.user?.email) {
+          cloudUserEmailRef.current = data.user.email;
           setCloudUserEmail(data.user.email);
           setSyncStatus("synced");
+          stripAuthCodeFromUrl();
         }
       });
       const { data: sub } = sb.auth.onAuthStateChange((_evt, session) => {
         if (!active) return;
-        setCloudUserEmail(session?.user?.email ?? null);
-        setSyncStatus(session?.user ? "synced" : "local");
+        const email = session?.user?.email ?? null;
+        cloudUserEmailRef.current = email;
+        setCloudUserEmail(email);
+        if (email) {
+          setSyncStatus("synced");
+          stripAuthCodeFromUrl();
+        } else {
+          initialCloudSyncDoneRef.current = false;
+          setSyncStatus("local");
+        }
       });
       return () => {
         active = false;
@@ -402,6 +500,24 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
     };
   }, []);
 
+  const triggerCloudSyncRef = useRef<() => Promise<void>>(async () => {});
+
+  const scheduleAutoCloudSync = useCallback(() => {
+    if (!supabaseAvailable || !cloudUserEmailRef.current) return;
+    if (autoSyncTimerRef.current) {
+      clearTimeout(autoSyncTimerRef.current);
+    }
+    autoSyncTimerRef.current = setTimeout(() => {
+      autoSyncTimerRef.current = null;
+      void triggerCloudSyncRef.current();
+    }, 1500);
+  }, [supabaseAvailable]);
+
+  const markLocalDirty = useCallback(() => {
+    localMutationVersionRef.current += 1;
+    scheduleAutoCloudSync();
+  }, [scheduleAutoCloudSync]);
+
   const bumpTodayActivity = useCallback((xpDelta: number) => {
     const key = todayIsoKey();
     setActivityLog((prev) => {
@@ -412,24 +528,28 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
         sessionsCount: existing.sessionsCount + 1,
       };
       getBarcellDb()?.activityLog.put(updated).catch(() => {});
-      return { ...prev, [key]: updated };
+      const next = { ...prev, [key]: updated };
+      activityLogRef.current = next;
+      return next;
     });
   }, []);
 
-  const updatePreferences = useCallback((patch: Partial<UserPreferences>) => {
-    const next = applyPreferencePatch(preferencesRef.current, patch);
-    preferencesRef.current = next;
-    setPreferences(next);
-    getBarcellDb()?.preferences.put({ id: "me", ...next }).catch(() => {});
-  }, []);
+  const updatePreferences = useCallback(
+    (patch: Partial<UserPreferences>) => {
+      const next = applyPreferencePatch(preferencesRef.current, patch);
+      preferencesRef.current = next;
+      setPreferences(next);
+      getBarcellDb()?.preferences.put({ id: "me", ...next }).catch(() => {});
+      markLocalDirty();
+    },
+    [markLocalDirty]
+  );
 
-  const updateLearnerProfile = useCallback((patch: Partial<LearnerProfile>) => {
-    setLearnerProfile((prev) => {
-      const next = sanitizeLearnerProfile({
-        ...prev,
-        ...patch,
-        updatedAt: new Date().toISOString(),
-      });
+  const updateLearnerProfile = useCallback(
+    (patch: Partial<LearnerProfile>) => {
+      const next = applyLearnerProfilePatch(learnerProfileRef.current, patch);
+      learnerProfileRef.current = next;
+      setLearnerProfile(next);
       if (typeof window !== "undefined") {
         try {
           window.localStorage.setItem("barcell_learner_profile", JSON.stringify(next));
@@ -437,9 +557,10 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
           // Ignore storage quota issues
         }
       }
-      return next;
-    });
-  }, []);
+      markLocalDirty();
+    },
+    [markLocalDirty]
+  );
 
   const recordMissionResult = useCallback(
     ({
@@ -454,7 +575,7 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
       isBoss?: boolean;
     }) => {
       const nowIso = new Date().toISOString();
-      const old = progress[missionId];
+      const old = progressRef.current[missionId];
       const prevStars = old?.bestStars ?? 0;
       const bestStars = Math.max(prevStars, stars) as 0 | 1 | 2 | 3;
       const xpDelta = Math.max(0, bestStars - prevStars) * 10 * (isBoss ? 2 : 1);
@@ -470,36 +591,50 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
           lastAttemptAt: nowIso,
         };
         getBarcellDb()?.progress.put(mergedEntry).catch(() => {});
-        return { ...prev, [missionId]: mergedEntry };
+        const next = { ...prev, [missionId]: mergedEntry };
+        progressRef.current = next;
+        return next;
       });
       if (xpDelta > 0 || stars > 0) {
         bumpTodayActivity(Math.max(xpDelta, stars > 0 ? 15 : 5));
       }
+      markLocalDirty();
     },
-    [bumpTodayActivity, progress]
+    [bumpTodayActivity, markLocalDirty]
   );
 
-  const saveWorkbookDraft = useCallback((missionId: string, snapshot: WorkbookSnapshot) => {
-    const draft: LocalWorkbookDraft = {
-      missionId,
-      snapshot,
-      snapshotHash: hashWorkbookSnapshot(snapshot),
-      updatedAt: new Date().toISOString(),
-    };
-    setWorkbooks((prev) => ({ ...prev, [missionId]: draft }));
-    getBarcellDb()?.workbooks.put(draft).catch(() => {});
-  }, []);
+  const saveWorkbookDraft = useCallback(
+    (missionId: string, snapshot: WorkbookSnapshot) => {
+      const draft: LocalWorkbookDraft = {
+        missionId,
+        snapshot,
+        snapshotHash: hashWorkbookSnapshot(snapshot),
+        updatedAt: new Date().toISOString(),
+      };
+      setWorkbooks((prev) => {
+        const next = { ...prev, [missionId]: draft };
+        workbooksRef.current = next;
+        return next;
+      });
+      getBarcellDb()?.workbooks.put(draft).catch(() => {});
+      markLocalDirty();
+    },
+    [markLocalDirty]
+  );
 
   const recordDrillAnswer = useCallback(
     (conceptKey: string, quality: DrillQuality) => {
       setDrillItems((prev) => {
         const updated = scheduleFsrsReview(prev[conceptKey], conceptKey, quality);
         getBarcellDb()?.drillItems.put(updated).catch(() => {});
-        return { ...prev, [conceptKey]: updated };
+        const next = { ...prev, [conceptKey]: updated };
+        drillItemsRef.current = next;
+        return next;
       });
       bumpTodayActivity(quality === "incorrect" ? 5 : 15);
+      markLocalDirty();
     },
-    [bumpTodayActivity]
+    [bumpTodayActivity, markLocalDirty]
   );
 
   const recordDojoRun = useCallback(
@@ -507,7 +642,7 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
       const nowIso = new Date().toISOString();
       setDojoRecords((prev) => {
         const old = prev[rec.arenaSlug];
-        const next: LocalDojoRecord = {
+        const nextRec: LocalDojoRecord = {
           arenaSlug: rec.arenaSlug,
           bestScore: Math.max(old?.bestScore ?? 0, rec.bestScore),
           bestCombo: Math.max(old?.bestCombo ?? 0, rec.bestCombo),
@@ -518,18 +653,22 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
           accuracyPct: Math.max(old?.accuracyPct ?? 0, rec.accuracyPct),
           updatedAt: nowIso,
         };
-        getBarcellDb()?.dojoRecords.put(next).catch(() => {});
-        return { ...prev, [rec.arenaSlug]: next };
+        getBarcellDb()?.dojoRecords.put(nextRec).catch(() => {});
+        const next = { ...prev, [rec.arenaSlug]: nextRec };
+        dojoRecordsRef.current = next;
+        return next;
       });
       bumpTodayActivity(Math.max(15, Math.min(30, Math.round(rec.bestScore / 15))));
+      markLocalDirty();
     },
-    [bumpTodayActivity]
+    [bumpTodayActivity, markLocalDirty]
   );
 
   const recordLabCompletion = useCallback(
     (labId: string, axis: SkillAxis, xp = 25) => {
       setCompletedLabs((prev) => {
         const next = prev.includes(labId) ? prev : [...prev, labId];
+        completedLabsRef.current = next;
         if (typeof window !== "undefined") {
           window.localStorage.setItem("barcell_completed_labs", JSON.stringify(next));
         }
@@ -537,14 +676,16 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
       });
       setPlacementBonus((prev) => {
         const next = { ...prev, [axis]: Math.min(100, Math.max(prev[axis] ?? 0, 55) + 15) };
+        placementBonusRef.current = next;
         if (typeof window !== "undefined") {
           window.localStorage.setItem("barcell_placement_bonus", JSON.stringify(next));
         }
         return next;
       });
       bumpTodayActivity(xp);
+      markLocalDirty();
     },
-    [bumpTodayActivity]
+    [bumpTodayActivity, markLocalDirty]
   );
 
   const recordPlacementBonus = useCallback(
@@ -554,22 +695,49 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
         for (const [k, v] of Object.entries(scores) as Array<[SkillAxis, number]>) {
           next[k] = Math.max(prev[k] ?? 0, v);
         }
+        placementBonusRef.current = next;
         if (typeof window !== "undefined") {
           window.localStorage.setItem("barcell_placement_bonus", JSON.stringify(next));
         }
         return next;
       });
       bumpTodayActivity(20);
+      markLocalDirty();
     },
-    [bumpTodayActivity]
+    [bumpTodayActivity, markLocalDirty]
+  );
+
+  const recordMockExamResult = useCallback(
+    (session: LocalMockExamSession) => {
+      setMockExamSessions((prev) => {
+        const next = mergeMockExamSessions([session], prev);
+        mockExamSessionsRef.current = next;
+        if (typeof window !== "undefined") {
+          try {
+            window.localStorage.setItem("barcell_mock_exam_sessions", JSON.stringify(next));
+          } catch {
+            // Ignore storage quota issues
+          }
+        }
+        return next;
+      });
+      bumpTodayActivity(session.scorePct >= 70 ? 25 : 10);
+      markLocalDirty();
+    },
+    [bumpTodayActivity, markLocalDirty]
   );
 
   const triggerCloudSync = useCallback(async () => {
-    if (!supabaseAvailable || !cloudUserEmail) {
+    if (!supabaseAvailable || !cloudUserEmailRef.current) {
       setLastSyncMessage("Mode Local Sandbox aktif — hubungkan Supabase di /settings untuk sinkron lintas perangkat.");
       return;
     }
     if (syncInFlightRef.current) return;
+    if (autoSyncTimerRef.current) {
+      clearTimeout(autoSyncTimerRef.current);
+      autoSyncTimerRef.current = null;
+    }
+    const versionAtStart = localMutationVersionRef.current;
     syncInFlightRef.current = true;
     setSyncStatus("syncing");
     try {
@@ -578,12 +746,16 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
           ? crypto.randomUUID()
           : `sync-${Date.now()}`;
       const bundle: SyncStateBundle = {
-        progress,
-        workbooks,
-        drillItems,
-        dojoRecords,
-        activityLog,
+        progress: progressRef.current,
+        workbooks: workbooksRef.current,
+        drillItems: drillItemsRef.current,
+        dojoRecords: dojoRecordsRef.current,
+        activityLog: activityLogRef.current,
         preferences: preferencesRef.current,
+        learnerProfile: learnerProfileRef.current,
+        completedLabs: completedLabsRef.current,
+        placementBonus: placementBonusRef.current,
+        mockExamSessions: mockExamSessionsRef.current,
       };
       const result = await executeCloudSyncRequest({
         clientSyncId,
@@ -600,19 +772,87 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
       // Hydrate cloud-merged state back into React state (essential for cross-device sync!)
       if (result.merged && typeof result.merged === "object") {
         if (result.merged.progress) {
+          progressRef.current = result.merged.progress;
           setProgress(result.merged.progress);
         }
         if (result.merged.workbooks) {
+          workbooksRef.current = result.merged.workbooks;
           setWorkbooks(result.merged.workbooks);
         }
         if (result.merged.drillItems) {
+          drillItemsRef.current = result.merged.drillItems;
           setDrillItems(result.merged.drillItems);
         }
         if (result.merged.dojoRecords) {
+          dojoRecordsRef.current = result.merged.dojoRecords;
           setDojoRecords(result.merged.dojoRecords);
         }
         if (result.merged.activityLog) {
+          activityLogRef.current = result.merged.activityLog;
           setActivityLog(result.merged.activityLog);
+        }
+        if (result.merged.learnerProfile) {
+          const finalProfile = mergeLearnerProfile(
+            learnerProfileRef.current,
+            sanitizeLearnerProfile(result.merged.learnerProfile)
+          );
+          learnerProfileRef.current = finalProfile;
+          setLearnerProfile(finalProfile);
+          if (typeof window !== "undefined") {
+            try {
+              window.localStorage.setItem("barcell_learner_profile", JSON.stringify(finalProfile));
+            } catch {
+              // Ignore storage quota issues
+            }
+          }
+        }
+        if (Array.isArray(result.merged.completedLabs)) {
+          const finalLabs = mergeCompletedLabs(
+            completedLabsRef.current,
+            result.merged.completedLabs
+          );
+          completedLabsRef.current = finalLabs;
+          setCompletedLabs(finalLabs);
+          if (typeof window !== "undefined") {
+            try {
+              window.localStorage.setItem("barcell_completed_labs", JSON.stringify(finalLabs));
+            } catch {
+              // Ignore storage quota issues
+            }
+          }
+        }
+        if (result.merged.placementBonus) {
+          const finalBonus = mergePlacementBonus(
+            placementBonusRef.current,
+            result.merged.placementBonus
+          );
+          placementBonusRef.current = finalBonus;
+          setPlacementBonus(finalBonus);
+          if (typeof window !== "undefined") {
+            try {
+              window.localStorage.setItem("barcell_placement_bonus", JSON.stringify(finalBonus));
+            } catch {
+              // Ignore storage quota issues
+            }
+          }
+        }
+        if (Array.isArray(result.merged.mockExamSessions)) {
+          const finalExams = mergeMockExamSessions(
+            mockExamSessionsRef.current,
+            result.merged.mockExamSessions
+          );
+          mockExamSessionsRef.current = finalExams;
+          setMockExamSessions(finalExams);
+          if (typeof window !== "undefined") {
+            try {
+              window.localStorage.setItem(
+                "barcell_mock_exam_sessions",
+                JSON.stringify(finalExams)
+              );
+            } catch {
+              // Ignore storage quota issues
+            }
+          }
         }
       }
       if (result.resolvedPreferences) {
@@ -629,23 +869,45 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
 
       setSyncStatus("synced");
       setLastSyncMessage(
-        `Tersinkronisasi: ${result.summary?.missionsMerged ?? 0} misi, ${result.summary?.workbooksSynced ?? 0} workbook, ${result.summary?.xpTotal ?? 0} XP, streak ${result.summary?.streakCurrent ?? 0} hari.`
+        `Tersinkronisasi otomatis ke Supabase: ${result.summary?.missionsMerged ?? 0} misi, ${result.summary?.workbooksSynced ?? 0} workbook, ${result.summary?.xpTotal ?? 0} XP, streak ${result.summary?.streakCurrent ?? 0} hari.`
       );
     } catch {
       setSyncStatus("error");
       setLastSyncMessage("Gagal menyinkronkan ke cloud. Data lokal Anda tetap aman di IndexedDB.");
     } finally {
       syncInFlightRef.current = false;
+      if (
+        localMutationVersionRef.current > versionAtStart &&
+        supabaseAvailable &&
+        cloudUserEmailRef.current
+      ) {
+        scheduleAutoCloudSync();
+      }
     }
-  }, [
-    activityLog,
-    cloudUserEmail,
-    dojoRecords,
-    drillItems,
-    progress,
-    supabaseAvailable,
-    workbooks,
-  ]);
+  }, [scheduleAutoCloudSync, supabaseAvailable]);
+
+  triggerCloudSyncRef.current = triggerCloudSync;
+
+  useEffect(() => {
+    if (hydrated && cloudUserEmail && supabaseAvailable && !initialCloudSyncDoneRef.current) {
+      initialCloudSyncDoneRef.current = true;
+      void triggerCloudSync();
+    } else if (!cloudUserEmail) {
+      initialCloudSyncDoneRef.current = false;
+      if (autoSyncTimerRef.current) {
+        clearTimeout(autoSyncTimerRef.current);
+        autoSyncTimerRef.current = null;
+      }
+    }
+  }, [cloudUserEmail, hydrated, supabaseAvailable, triggerCloudSync]);
+
+  useEffect(() => {
+    return () => {
+      if (autoSyncTimerRef.current) {
+        clearTimeout(autoSyncTimerRef.current);
+      }
+    };
+  }, []);
 
   const exportLocalBackupJson = useCallback(() => {
     return JSON.stringify(
@@ -661,6 +923,7 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
         activityLog,
         placementBonus,
         completedLabs,
+        mockExamSessions,
       },
       null,
       2
@@ -671,6 +934,7 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
     dojoRecords,
     drillItems,
     learnerProfile,
+    mockExamSessions,
     placementBonus,
     preferences,
     progress,
@@ -690,6 +954,7 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
       }
       if (isPlainRecord(parsed.learnerProfile)) {
         const nextProfile = sanitizeLearnerProfile(parsed.learnerProfile as Partial<LearnerProfile>);
+        learnerProfileRef.current = nextProfile;
         setLearnerProfile(nextProfile);
         if (typeof window !== "undefined") {
           window.localStorage.setItem("barcell_learner_profile", JSON.stringify(nextProfile));
@@ -697,31 +962,37 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
       }
       if (isPlainRecord(parsed.progress)) {
         const nextProgress = parsed.progress as Record<string, LocalMissionProgress>;
+        progressRef.current = nextProgress;
         setProgress(nextProgress);
         db?.progress.bulkPut(Object.values(nextProgress)).catch(() => {});
       }
       if (isPlainRecord(parsed.workbooks)) {
         const nextWorkbooks = parsed.workbooks as Record<string, LocalWorkbookDraft>;
+        workbooksRef.current = nextWorkbooks;
         setWorkbooks(nextWorkbooks);
         db?.workbooks.bulkPut(Object.values(nextWorkbooks)).catch(() => {});
       }
       if (isPlainRecord(parsed.drillItems)) {
         const nextDrills = parsed.drillItems as Record<string, FsrsItem>;
+        drillItemsRef.current = nextDrills;
         setDrillItems(nextDrills);
         db?.drillItems.bulkPut(Object.values(nextDrills)).catch(() => {});
       }
       if (isPlainRecord(parsed.dojoRecords)) {
         const nextDojo = parsed.dojoRecords as Record<string, LocalDojoRecord>;
+        dojoRecordsRef.current = nextDojo;
         setDojoRecords(nextDojo);
         db?.dojoRecords.bulkPut(Object.values(nextDojo)).catch(() => {});
       }
       if (isPlainRecord(parsed.activityLog)) {
         const nextActivity = parsed.activityLog as Record<string, LocalActivityDay>;
+        activityLogRef.current = nextActivity;
         setActivityLog(nextActivity);
         db?.activityLog.bulkPut(Object.values(nextActivity)).catch(() => {});
       }
       if (isPlainRecord(parsed.placementBonus)) {
         const nextBonus = parsed.placementBonus as Partial<Record<SkillAxis, number>>;
+        placementBonusRef.current = nextBonus;
         setPlacementBonus(nextBonus);
         if (typeof window !== "undefined") {
           window.localStorage.setItem(
@@ -732,6 +1003,7 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
       }
       if (Array.isArray(parsed.completedLabs)) {
         const nextLabs = parsed.completedLabs.filter((x): x is string => typeof x === "string");
+        completedLabsRef.current = nextLabs;
         setCompletedLabs(nextLabs);
         if (typeof window !== "undefined") {
           window.localStorage.setItem(
@@ -740,11 +1012,26 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
           );
         }
       }
+      if (Array.isArray(parsed.mockExamSessions)) {
+        const nextExams = mergeMockExamSessions(
+          parsed.mockExamSessions as LocalMockExamSession[],
+          mockExamSessionsRef.current
+        );
+        mockExamSessionsRef.current = nextExams;
+        setMockExamSessions(nextExams);
+        if (typeof window !== "undefined") {
+          window.localStorage.setItem(
+            "barcell_mock_exam_sessions",
+            JSON.stringify(nextExams)
+          );
+        }
+      }
+      markLocalDirty();
       return true;
     } catch {
       return false;
     }
-  }, []);
+  }, [markLocalDirty]);
 
   const resetLocalSandbox = useCallback(async () => {
     const db = getBarcellDb();
@@ -761,7 +1048,17 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
       window.localStorage.removeItem("barcell_placement_bonus");
       window.localStorage.removeItem("barcell_completed_labs");
       window.localStorage.removeItem("barcell_learner_profile");
+      window.localStorage.removeItem("barcell_mock_exam_sessions");
     }
+    progressRef.current = {};
+    workbooksRef.current = {};
+    drillItemsRef.current = {};
+    dojoRecordsRef.current = {};
+    activityLogRef.current = {};
+    placementBonusRef.current = {};
+    completedLabsRef.current = [];
+    mockExamSessionsRef.current = [];
+    learnerProfileRef.current = DEFAULT_LEARNER_PROFILE;
     setProgress({});
     setWorkbooks({});
     setDrillItems({});
@@ -769,20 +1066,31 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
     setActivityLog({});
     setPlacementBonus({});
     setCompletedLabs([]);
+    setMockExamSessions([]);
     setLearnerProfile(DEFAULT_LEARNER_PROFILE);
   }, []);
 
   const xpTotal = useMemo(() => {
-    const base = recomputeDeterministicXp({
+    return recomputeDeterministicXp({
       progress,
       workbooks,
       drillItems,
       dojoRecords,
       activityLog,
       preferences,
+      completedLabs,
+      mockExamSessions,
     });
-    return base + completedLabs.length * 25;
-  }, [activityLog, completedLabs.length, dojoRecords, drillItems, preferences, progress, workbooks]);
+  }, [
+    activityLog,
+    completedLabs,
+    dojoRecords,
+    drillItems,
+    mockExamSessions,
+    preferences,
+    progress,
+    workbooks,
+  ]);
 
   const levelInfo = useMemo(() => computeLevelInfo(xpTotal), [xpTotal]);
   const streaks = useMemo(
@@ -862,6 +1170,7 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
       activityLog,
       placementBonus,
       completedLabs,
+      mockExamSessions,
       xpTotal,
       levelInfo,
       streaks,
@@ -882,6 +1191,7 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
       recordDojoRun,
       recordLabCompletion,
       recordPlacementBonus,
+      recordMockExamResult,
       triggerCloudSync,
       exportLocalBackupJson,
       importLocalBackupJson,
@@ -902,6 +1212,7 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
       learnerProfile,
       levelInfo,
       maxStars,
+      mockExamSessions,
       placementBonus,
       preferences,
       progress,
@@ -909,6 +1220,7 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
       recordDrillAnswer,
       recordLabCompletion,
       recordMissionResult,
+      recordMockExamResult,
       recordPlacementBonus,
       resetLocalSandbox,
       saveWorkbookDraft,

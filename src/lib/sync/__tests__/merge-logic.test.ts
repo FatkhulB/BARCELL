@@ -1,13 +1,20 @@
 import { describe, expect, it } from "vitest";
 import {
   isTimestampAfter,
+  mergeCompletedLabs,
+  mergeLearnerProfile,
   mergeLocalAndCloudState,
+  mergeMockExamSessions,
+  mergePlacementBonus,
   mergePreferences,
   parseIsoTimestampMs,
+  recomputeDeterministicXp,
   type SyncStateBundle,
 } from "../merge-logic";
 import {
+  applyLearnerProfilePatch,
   applyPreferencePatch,
+  DEFAULT_LEARNER_PROFILE,
   DEFAULT_PREFERENCES,
   detectFreshDevicePreferences,
   resolveSyncedPreferences,
@@ -358,5 +365,76 @@ describe("Idempotent Guest-to-Cloud Sync Merge", () => {
     });
     expect(resolved.audioEnabled).toBe(true);
     expect(resolved.updatedAt).toBe("2026-12-09T12:00:10.000Z");
+  });
+
+  it("merges learnerProfile timestamps, deduplicates completedLabs, and keeps max placementBonus across devices", () => {
+    const cloudProfile = {
+      onboardingCompleted: true,
+      selectedTier: 5 as const,
+      preferredMode: "challenge" as const,
+      updatedAt: "2026-12-09T10:00:00.000Z",
+    };
+
+    // Untouched fresh device default must never overwrite cloud Tier 5 profile
+    expect(mergeLearnerProfile(DEFAULT_LEARNER_PROFILE, cloudProfile)).toEqual(cloudProfile);
+
+    // Newer local edit wins deterministically
+    const newerLocal = applyLearnerProfilePatch(
+      cloudProfile,
+      { selectedTier: 4, preferredMode: "tutorial" },
+      "2026-12-09T11:00:00.000Z"
+    );
+    expect(mergeLearnerProfile(newerLocal, cloudProfile)).toEqual({
+      onboardingCompleted: true,
+      selectedTier: 4,
+      preferredMode: "tutorial",
+      updatedAt: "2026-12-09T11:00:00.000Z",
+    });
+
+    expect(mergeCompletedLabs(["lab-pq-1", "lab-pivot-1"], ["lab-pivot-1", "lab-vba-1"])).toEqual([
+      "lab-pivot-1",
+      "lab-vba-1",
+      "lab-pq-1",
+    ]);
+
+    expect(
+      mergePlacementBonus(
+        { formulas: 85, automation: 70 },
+        { formulas: 65, pivot_analytics: 90 }
+      )
+    ).toEqual({
+      formulas: 85,
+      pivot_analytics: 90,
+      automation: 70,
+    });
+
+    const mergedExams = mergeMockExamSessions(
+      [
+        {
+          localExamId: "exam-A-1",
+          seed: "BARCELL-A",
+          scorePct: 89,
+          starsBreakdown: { "t1-komisi-absolut-f4": 3 },
+          radarSnapshot: { formulas: 90 },
+          completedAt: "2026-12-10T10:00:00.000Z",
+        },
+      ],
+      [
+        {
+          localExamId: "exam-A-1",
+          seed: "BARCELL-A",
+          scorePct: 67,
+          starsBreakdown: { "t1-komisi-absolut-f4": 2 },
+          radarSnapshot: { formulas: 70 },
+          completedAt: "2026-12-10T09:00:00.000Z",
+        },
+      ]
+    );
+    expect(mergedExams).toHaveLength(1);
+    expect(mergedExams[0].scorePct).toBe(89);
+
+    const bundleWithExam = makeEmptyBundle();
+    bundleWithExam.mockExamSessions = mergedExams;
+    expect(recomputeDeterministicXp(bundleWithExam)).toBe(25);
   });
 });

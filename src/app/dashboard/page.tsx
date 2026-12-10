@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
@@ -31,6 +31,7 @@ import { BOOTCAMP_TIERS, MISSIONS, getMissionHref } from "@/data/curriculum";
 import { getBranchesForMission } from "@/data/mission-branches";
 import { isItemDue } from "@/lib/engine/fsrs-lite";
 import { SKILL_AXES } from "@/lib/engine/skill-radar";
+import type { RankedLeaderboardEntry } from "@/lib/leaderboard/ranking";
 import { useBarcellStore } from "@/lib/storage/store";
 
 export default function DashboardPage() {
@@ -56,6 +57,28 @@ export default function DashboardPage() {
     lastSyncMessage,
     triggerCloudSync,
   } = useBarcellStore();
+
+  const [topLeaders, setTopLeaders] = useState<RankedLeaderboardEntry[]>([]);
+  const [totalCloudPlayers, setTotalCloudPlayers] = useState<number>(0);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/leaderboard?limit=3", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data) return;
+        if (Array.isArray(data.entries)) {
+          setTopLeaders(data.entries);
+        }
+        if (typeof data.totalPlayers === "number") {
+          setTotalCloudPlayers(data.totalPlayers);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [syncStatus, xpTotal]);
 
   // Next recommended mission prioritizes learner's chosen Skill Tier first (so Tier 5 Pro gets Pro material immediately!)
   const nextMission = useMemo(() => {
@@ -173,6 +196,20 @@ export default function DashboardPage() {
       {lastSyncMessage && (
         <div className="mt-3 rounded-lg border border-[var(--color-primary)]/30 bg-[var(--color-primary)]/8 px-3.5 py-2 text-xs font-medium text-[var(--color-foreground)]">
           {lastSyncMessage}
+        </div>
+      )}
+
+      {!cloudUserEmail && xpTotal > 0 && (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--color-accent)]/40 bg-[var(--color-accent)]/10 px-3.5 py-2 text-xs">
+          <span className="font-medium text-[var(--color-foreground)]">
+            Kamu sudah mengumpulkan <strong>{xpTotal} XP (Lv. {levelInfo.level})</strong> di Local Sandbox. Masuk sekali di Pengaturan supaya tersimpan permanen ke Supabase &amp; tampil di Leaderboard!
+          </span>
+          <Link
+            href="/settings"
+            className="shrink-0 rounded-md bg-[var(--color-primary)] px-2.5 py-1 font-bold text-[var(--color-on-primary)]"
+          >
+            Login Supabase
+          </Link>
         </div>
       )}
 
@@ -414,6 +451,60 @@ export default function DashboardPage() {
               <Zap className="h-4 w-4" />
               <span>Mulai Daily Drill (+15 XP)</span>
             </Link>
+          </div>
+
+          {/* Top Leaderboard Level Preview Card */}
+          <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Trophy className="h-4 w-4 text-[var(--color-accent)]" />
+                <h2 className="text-sm font-bold text-[var(--color-foreground)]">
+                  Top Leaderboard Level
+                </h2>
+              </div>
+              <Link
+                href="/leaderboard"
+                className="text-xs font-bold text-[var(--color-primary)] hover:underline"
+              >
+                Lihat Semua ({totalCloudPlayers})
+              </Link>
+            </div>
+
+            {topLeaders.length > 0 ? (
+              <div className="mt-3 space-y-2">
+                {topLeaders.map((leader) => (
+                  <div
+                    key={`${leader.rank}-${leader.displayName}`}
+                    className="flex items-center justify-between rounded-lg border border-[var(--color-border)] bg-[var(--color-background)] px-3 py-2 text-xs"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="tabular-cell font-bold text-[var(--color-accent)]">
+                        #{leader.rank}
+                      </span>
+                      <span className="font-semibold text-[var(--color-foreground)]">
+                        {leader.displayName}
+                      </span>
+                      {leader.isCurrentUser && (
+                        <span className="rounded-full bg-[var(--color-primary)]/15 px-1.5 py-0.5 text-[10px] font-bold text-[var(--color-primary)]">
+                          Anda
+                        </span>
+                      )}
+                    </div>
+                    <div className="tabular-cell font-bold text-[var(--color-primary)]">
+                      Lv. {leader.level} · {leader.xpTotal} XP
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="mt-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-background)] p-3 text-xs text-[var(--color-muted-foreground)]">
+                Belum ada user tersinkron di Supabase. Posisi lokalmu saat ini:{" "}
+                <strong className="text-[var(--color-foreground)]">
+                  Lv. {levelInfo.level} ({xpTotal} XP)
+                </strong>
+                .
+              </div>
+            )}
           </div>
 
           {/* Anti-Monotony Bootcamp Rotation Strip */}

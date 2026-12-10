@@ -27,6 +27,12 @@ export const users = pgTable("users", {
   audioEnabled: boolean("audio_enabled").notNull().default(false),
   reducedMotion: boolean("reduced_motion").notNull().default(false),
   preferencesUpdatedAt: timestamp("preferences_updated_at", { withTimezone: true }),
+  selectedTier: smallint("selected_tier").notNull().default(0),
+  preferredMode: text("preferred_mode").notNull().default("tutorial"),
+  onboardingCompleted: boolean("onboarding_completed").notNull().default(false),
+  learnerProfileUpdatedAt: timestamp("learner_profile_updated_at", { withTimezone: true }),
+  completedLabs: jsonb("completed_labs").$type<string[]>().notNull().default([]),
+  placementBonus: jsonb("placement_bonus").$type<Record<string, number>>().notNull().default({}),
   xpTotal: integer("xp_total").notNull().default(0),
   streakCurrent: integer("streak_current").notNull().default(0),
   longestStreak: integer("longest_streak").notNull().default(0),
@@ -135,14 +141,36 @@ export const dailyActivityLog = pgTable(
   (t) => [primaryKey({ columns: [t.userId, t.dateKey] })]
 );
 
-export const mockExamSessions = pgTable("mock_exam_sessions", {
-  id: uuid("id").primaryKey().defaultRandom(),
+export const mockExamSessions = pgTable(
+  "mock_exam_sessions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    localExamId: text("local_exam_id"),
+    seed: text("seed").notNull(),
+    scorePct: integer("score_pct").notNull(),
+    starsBreakdown: jsonb("stars_breakdown").notNull(),
+    radarSnapshot: jsonb("radar_snapshot").notNull(),
+    completedAt: timestamp("completed_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("mock_exam_sessions_user_local_uniq").on(t.userId, t.localExamId)]
+);
+
+export const leaderboardEntries = pgTable("leaderboard_entries", {
   userId: uuid("user_id")
-    .notNull()
+    .primaryKey()
     .references(() => users.id, { onDelete: "cascade" }),
-  seed: text("seed").notNull(),
-  scorePct: integer("score_pct").notNull(),
-  starsBreakdown: jsonb("stars_breakdown").notNull(),
-  radarSnapshot: jsonb("radar_snapshot").notNull(),
-  completedAt: timestamp("completed_at", { withTimezone: true }).notNull().defaultNow(),
+  displayName: text("display_name").notNull().default("Barcell Learner"),
+  selectedTier: smallint("selected_tier").notNull().default(0),
+  xpTotal: integer("xp_total").notNull().default(0),
+  level: integer("level").notNull().default(1),
+  levelTitle: text("level_title").notNull().default("Cell Rookie"),
+  streakCurrent: integer("streak_current").notNull().default(0),
+  longestStreak: integer("longest_streak").notNull().default(0),
+  missionsCompleted: integer("missions_completed").notNull().default(0),
+  totalStars: integer("total_stars").notNull().default(0),
+  completedLabsCount: integer("completed_labs_count").notNull().default(0),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });

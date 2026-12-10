@@ -888,4 +888,93 @@ describe("POST /api/sync/merge (Authenticated Personal Supabase Path)", () => {
       theme: "light",
     });
   });
+
+  it("persists and merges learnerProfile, completedLabs, placementBonus, and lab XP in public.users", async () => {
+    mockState.applyWritesToCloud = true;
+    mockState.cloudRows.users = {
+      id: "user-uuid-1",
+      email: "fatkhul@barcell.dev",
+      display_name: "Fatkhul Barri",
+      arg_separator: ";",
+      os_keymap: "mac",
+      theme: "light",
+      audio_enabled: false,
+      reduced_motion: false,
+      selected_tier: 3,
+      preferred_mode: "tutorial",
+      onboarding_completed: true,
+      learner_profile_updated_at: "2026-12-08T10:00:00Z",
+      completed_labs: ["lab-pivot-01"],
+      placement_bonus: { pivot_analytics: 80 },
+    };
+
+    const res = await postSyncMerge(
+      new Request("http://localhost/api/sync/merge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          clientSyncId: "sync-profile-labs-001",
+          bundle: {
+            progress: {},
+            workbooks: {},
+            drillItems: {},
+            dojoRecords: {},
+            activityLog: {},
+            preferences: {
+              argSeparator: ";",
+              osKeymap: "mac",
+              theme: "light",
+              audioEnabled: false,
+              reducedMotion: false,
+              displayName: "Fatkhul Barri",
+            },
+            learnerProfile: {
+              onboardingCompleted: true,
+              selectedTier: 5,
+              preferredMode: "challenge",
+              updatedAt: "2026-12-09T12:00:00Z",
+            },
+            completedLabs: ["lab-pq-01"],
+            placementBonus: { data_cleaning: 75, pivot_analytics: 60 },
+            mockExamSessions: [
+              {
+                localExamId: "exam-barcell-seed-1",
+                seed: "BARCELL-SEED-1",
+                scorePct: 89,
+                starsBreakdown: { "t1-komisi-absolut-f4": 3 },
+                radarSnapshot: { formulas: 92 },
+                completedAt: "2026-12-10T10:00:00.000Z",
+              },
+            ],
+          },
+        }),
+      })
+    );
+
+    expect(res.status).toBe(200);
+    const data = await res.json();
+    expect(data.merged.learnerProfile).toEqual({
+      onboardingCompleted: true,
+      selectedTier: 5,
+      preferredMode: "challenge",
+      updatedAt: "2026-12-09T12:00:00.000Z",
+    });
+    expect(data.merged.completedLabs).toEqual(["lab-pivot-01", "lab-pq-01"]);
+    expect(data.merged.placementBonus).toEqual({ pivot_analytics: 80, data_cleaning: 75 });
+    expect(data.merged.mockExamSessions).toHaveLength(1);
+    // 20 XP (2 stars) + 50 XP (2 labs) + 25 XP (passed mock exam)
+    expect(data.summary.xpTotal).toBe(95);
+
+    expect(mockState.cloudRows.users).toMatchObject({
+      selected_tier: 5,
+      preferred_mode: "challenge",
+      onboarding_completed: true,
+      learner_profile_updated_at: "2026-12-09T12:00:00.000Z",
+      completed_labs: ["lab-pivot-01", "lab-pq-01"],
+      placement_bonus: { pivot_analytics: 80, data_cleaning: 75 },
+      xp_total: 95,
+    });
+    const examWrite = mockState.writes.find((w) => w.table === "mock_exam_sessions");
+    expect(examWrite?.op).toBe("upsert");
+  });
 });

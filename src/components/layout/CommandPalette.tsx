@@ -15,6 +15,7 @@ import {
   Sparkles,
   Stethoscope,
   Sun,
+  Trophy,
   Zap,
 } from "lucide-react";
 import { MISSIONS } from "@/data/curriculum";
@@ -141,6 +142,13 @@ export function CommandPalette() {
               >
                 <Compass className="h-4 w-4 text-[var(--color-primary)]" />
                 <span>Bento Bootcamp Hub (/dashboard)</span>
+              </Command.Item>
+              <Command.Item
+                onSelect={() => go("/leaderboard")}
+                className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm text-[var(--color-foreground)] aria-selected:bg-[var(--color-muted)]"
+              >
+                <Trophy className="h-4 w-4 text-[var(--color-accent)]" />
+                <span>Top Leaderboard Level (/leaderboard)</span>
               </Command.Item>
               <Command.Item
                 onSelect={() => go("/drill")}

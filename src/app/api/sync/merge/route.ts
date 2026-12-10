@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import type { UserPreferences } from "@/lib/engine/types";
+import type { SkillAxis, SkillTierLevel, UserPreferences } from "@/lib/engine/types";
 import {
   mergeLocalAndCloudState,
   parseIsoTimestampMs,
@@ -14,6 +14,22 @@ import {
 type ServerSupabaseClient = NonNullable<
   Awaited<ReturnType<typeof createServerSupabaseClient>>
 >;
+
+const optionalIsoTimestampSchema = z
+  .union([
+    z
+      .string()
+      .refine(
+        (val) => parseIsoTimestampMs(val) !== null,
+        "Timestamp updatedAt tidak valid"
+      ),
+    z.null(),
+  ])
+  .optional()
+  .transform((val) => {
+    const ms = parseIsoTimestampMs(val);
+    return ms !== null ? new Date(ms).toISOString() : undefined;
+  });
 
 const syncRequestSchema = z.object({
   clientSyncId: z.string().min(4).max(128),
@@ -30,22 +46,30 @@ const syncRequestSchema = z.object({
       audioEnabled: z.boolean(),
       reducedMotion: z.boolean(),
       displayName: z.string(),
-      updatedAt: z
-        .union([
-          z
-            .string()
-            .refine(
-              (val) => parseIsoTimestampMs(val) !== null,
-              "Timestamp preferences.updatedAt tidak valid"
-            ),
-          z.null(),
-        ])
-        .optional()
-        .transform((val) => {
-          const ms = parseIsoTimestampMs(val);
-          return ms !== null ? new Date(ms).toISOString() : undefined;
-        }),
+      updatedAt: optionalIsoTimestampSchema,
     }),
+    learnerProfile: z
+      .object({
+        onboardingCompleted: z.boolean(),
+        selectedTier: z.number().int().min(0).max(5),
+        preferredMode: z.enum(["tutorial", "challenge"]),
+        updatedAt: optionalIsoTimestampSchema,
+      })
+      .optional(),
+    completedLabs: z.array(z.string()).optional(),
+    placementBonus: z.record(z.number().min(0).max(100)).optional(),
+    mockExamSessions: z
+      .array(
+        z.object({
+          localExamId: z.string().min(3).max(128),
+          seed: z.string().min(1).max(64),
+          scorePct: z.number().int().min(0).max(100),
+          starsBreakdown: z.record(z.number().int().min(0).max(3)),
+          radarSnapshot: z.record(z.number().min(0).max(100)),
+          completedAt: z.string(),
+        })
+      )
+      .optional(),
   }),
 });
 
@@ -61,7 +85,7 @@ async function loadCloudBundle(
     }
   | { ok: false; errorMessage: string }
 > {
-  const [userRes, progRes, wbRes, drillRes, dojoRes, actRes] = await Promise.all([
+  const [userRes, progRes, wbRes, drillRes, dojoRes, actRes, examRes] = await Promise.all([
     supabase.from("users").select("*").eq("id", userId).maybeSingle(),
     supabase.from("user_mission_progress").select("*").eq("user_id", userId),
     supabase
@@ -72,6 +96,7 @@ async function loadCloudBundle(
     supabase.from("spaced_repetition_items").select("*").eq("user_id", userId),
     supabase.from("dojo_records").select("*").eq("user_id", userId),
     supabase.from("daily_activity_log").select("*").eq("user_id", userId),
+    supabase.from("mock_exam_sessions").select("*").eq("user_id", userId),
   ]);
 
   const readErr =
@@ -80,7 +105,8 @@ async function loadCloudBundle(
     wbRes.error ||
     drillRes.error ||
     dojoRes.error ||
-    actRes.error;
+    actRes.error ||
+    examRes.error;
   if (readErr) {
     return { ok: false, errorMessage: readErr.message };
   }
@@ -102,6 +128,35 @@ async function loadCloudBundle(
   const cloudPrefsMs = parseIsoTimestampMs(rawCloudPrefsTs);
   const cloudPrefsUpdatedAt =
     cloudPrefsMs !== null ? new Date(cloudPrefsMs).toISOString() : undefined;
+
+  const rawCloudProfileTs =
+    cloudUser?.learner_profile_updated_at instanceof Date
+      ? cloudUser.learner_profile_updated_at.toISOString()
+      : typeof cloudUser?.learner_profile_updated_at === "string"
+        ? cloudUser.learner_profile_updated_at
+        : null;
+  const cloudProfileMs = parseIsoTimestampMs(rawCloudProfileTs);
+  const cloudProfileUpdatedAt =
+    cloudProfileMs !== null ? new Date(cloudProfileMs).toISOString() : undefined;
+
+  const cloudCompletedLabs = Array.isArray(cloudUser?.completed_labs)
+    ? cloudUser.completed_labs.filter((x: unknown): x is string => typeof x === "string")
+    : [];
+
+  const cloudPlacementBonus: Partial<Record<SkillAxis, number>> = {};
+  if (
+    cloudUser?.placement_bonus &&
+    typeof cloudUser.placement_bonus === "object" &&
+    !Array.isArray(cloudUser.placement_bonus)
+  ) {
+    for (const [axis, val] of Object.entries(
+      cloudUser.placement_bonus as Record<string, unknown>
+    )) {
+      if (typeof val === "number" && Number.isFinite(val)) {
+        cloudPlacementBonus[axis as SkillAxis] = Math.min(100, Math.max(0, val));
+      }
+    }
+  }
 
   const cloudBundle: SyncStateBundle = {
     progress: Object.fromEntries(
@@ -181,6 +236,56 @@ async function loadCloudBundle(
           ...(cloudPrefsUpdatedAt ? { updatedAt: cloudPrefsUpdatedAt } : {}),
         }
       : fallbackPreferences,
+    ...(cloudUser &&
+    (typeof cloudUser.selected_tier === "number" ||
+      typeof cloudUser.onboarding_completed === "boolean" ||
+      cloudUser.preferred_mode === "challenge" ||
+      cloudUser.preferred_mode === "tutorial" ||
+      cloudProfileUpdatedAt !== undefined)
+      ? {
+          learnerProfile: {
+            onboardingCompleted: Boolean(cloudUser.onboarding_completed),
+            selectedTier: (
+              typeof cloudUser.selected_tier === "number" &&
+              Number.isInteger(cloudUser.selected_tier) &&
+              cloudUser.selected_tier >= 0 &&
+              cloudUser.selected_tier <= 5
+                ? cloudUser.selected_tier
+                : 0
+            ) as SkillTierLevel,
+            preferredMode:
+              cloudUser.preferred_mode === "challenge" ? "challenge" : "tutorial",
+            ...(cloudProfileUpdatedAt ? { updatedAt: cloudProfileUpdatedAt } : {}),
+          },
+        }
+      : {}),
+    ...(cloudUser ? { completedLabs: cloudCompletedLabs, placementBonus: cloudPlacementBonus } : {}),
+    ...(Array.isArray(examRes.data) && examRes.data.length > 0
+      ? {
+          mockExamSessions: examRes.data
+            .filter((e) => typeof e.local_exam_id === "string" || typeof e.id === "string")
+            .map((e) => ({
+              localExamId:
+                typeof e.local_exam_id === "string" && e.local_exam_id.trim()
+                  ? e.local_exam_id
+                  : `legacy-${String(e.id)}`,
+              seed: typeof e.seed === "string" ? e.seed : "BARCELL",
+              scorePct: typeof e.score_pct === "number" ? e.score_pct : 0,
+              starsBreakdown:
+                e.stars_breakdown && typeof e.stars_breakdown === "object"
+                  ? (e.stars_breakdown as Record<string, number>)
+                  : {},
+              radarSnapshot:
+                e.radar_snapshot && typeof e.radar_snapshot === "object"
+                  ? (e.radar_snapshot as Partial<Record<SkillAxis, number>>)
+                  : {},
+              completedAt:
+                typeof e.completed_at === "string"
+                  ? e.completed_at
+                  : new Date(0).toISOString(),
+            })),
+        }
+      : {}),
     processedSyncIds: [],
   };
 
@@ -292,6 +397,12 @@ export async function POST(req: Request) {
           audio_enabled: mergeResult.merged.preferences.audioEnabled,
           reduced_motion: mergeResult.merged.preferences.reducedMotion,
           preferences_updated_at: mergeResult.merged.preferences.updatedAt ?? null,
+          selected_tier: mergeResult.merged.learnerProfile?.selectedTier ?? 0,
+          preferred_mode: mergeResult.merged.learnerProfile?.preferredMode ?? "tutorial",
+          onboarding_completed: mergeResult.merged.learnerProfile?.onboardingCompleted ?? false,
+          learner_profile_updated_at: mergeResult.merged.learnerProfile?.updatedAt ?? null,
+          completed_labs: mergeResult.merged.completedLabs ?? [],
+          placement_bonus: mergeResult.merged.placementBonus ?? {},
           xp_total: mergeResult.summary.xpTotal,
           streak_current: mergeResult.summary.streakCurrent,
           longest_streak: mergeResult.summary.longestStreak,
@@ -367,6 +478,24 @@ export async function POST(req: Request) {
         await supabase
           .from("daily_activity_log")
           .upsert(actRows, { onConflict: "user_id,date_key" })
+      );
+    }
+
+    const examRows = (mergeResult.merged.mockExamSessions ?? []).map((e) => ({
+      user_id: user.id,
+      local_exam_id: e.localExamId,
+      seed: e.seed,
+      score_pct: e.scorePct,
+      stars_breakdown: e.starsBreakdown,
+      radar_snapshot: e.radarSnapshot,
+      completed_at: e.completedAt,
+    }));
+    if (examRows.length > 0) {
+      assertWriteOk(
+        "mock_exam_sessions",
+        await supabase
+          .from("mock_exam_sessions")
+          .upsert(examRows, { onConflict: "user_id,local_exam_id" })
       );
     }
 

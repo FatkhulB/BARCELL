@@ -1,6 +1,13 @@
 import { computeStreaksFromActivity } from "@/lib/engine/skill-radar";
 import type { FsrsItem } from "@/lib/engine/fsrs-lite";
-import type { UserPreferences, WorkbookSnapshot } from "@/lib/engine/types";
+import type {
+  LearnerProfile,
+  SkillAxis,
+  SkillTierLevel,
+  StudioLearningMode,
+  UserPreferences,
+  WorkbookSnapshot,
+} from "@/lib/engine/types";
 
 export interface LocalMissionProgress {
   missionId: string;
@@ -35,6 +42,15 @@ export interface LocalActivityDay {
   sessionsCount: number;
 }
 
+export interface LocalMockExamSession {
+  localExamId: string;
+  seed: string;
+  scorePct: number;
+  starsBreakdown: Record<string, number>;
+  radarSnapshot: Partial<Record<SkillAxis, number>>;
+  completedAt: string;
+}
+
 export interface SyncStateBundle {
   progress: Record<string, LocalMissionProgress>;
   workbooks: Record<string, LocalWorkbookDraft>;
@@ -42,6 +58,10 @@ export interface SyncStateBundle {
   dojoRecords: Record<string, LocalDojoRecord>;
   activityLog: Record<string, LocalActivityDay>;
   preferences: UserPreferences;
+  learnerProfile?: LearnerProfile;
+  completedLabs?: string[];
+  placementBonus?: Partial<Record<SkillAxis, number>>;
+  mockExamSessions?: LocalMockExamSession[];
   processedSyncIds?: string[];
 }
 
@@ -191,6 +211,120 @@ export function mergePreferences(
     : cloudBase;
 }
 
+const DEFAULT_SYNC_LEARNER_PROFILE: LearnerProfile = {
+  onboardingCompleted: false,
+  selectedTier: 0,
+  preferredMode: "tutorial",
+};
+
+function sanitizeProfileFields(raw?: Partial<LearnerProfile>): LearnerProfile {
+  const tier =
+    typeof raw?.selectedTier === "number" &&
+    Number.isInteger(raw.selectedTier) &&
+    raw.selectedTier >= 0 &&
+    raw.selectedTier <= 5
+      ? (raw.selectedTier as SkillTierLevel)
+      : DEFAULT_SYNC_LEARNER_PROFILE.selectedTier;
+  const preferredMode: StudioLearningMode =
+    raw?.preferredMode === "challenge" ? "challenge" : "tutorial";
+  return {
+    onboardingCompleted:
+      typeof raw?.onboardingCompleted === "boolean"
+        ? raw.onboardingCompleted
+        : DEFAULT_SYNC_LEARNER_PROFILE.onboardingCompleted,
+    selectedTier: tier,
+    preferredMode,
+  };
+}
+
+/**
+ * Resolve LearnerProfile conflicts using identical timestamp semantics as preferences:
+ * untouched fresh devices (without updatedAt) never clobber an existing cloud profile.
+ */
+export function mergeLearnerProfile(
+  local?: LearnerProfile,
+  cloud?: LearnerProfile
+): LearnerProfile {
+  const localMs = parseIsoTimestampMs(local?.updatedAt);
+  const cloudMs = parseIsoTimestampMs(cloud?.updatedAt);
+
+  if (local && localMs !== null && (cloudMs === null || localMs > cloudMs)) {
+    return {
+      ...sanitizeProfileFields(local),
+      updatedAt: new Date(localMs).toISOString(),
+    };
+  }
+
+  if (cloud) {
+    const base = sanitizeProfileFields(cloud);
+    return cloudMs !== null ? { ...base, updatedAt: new Date(cloudMs).toISOString() } : base;
+  }
+
+  if (local) {
+    const base = sanitizeProfileFields(local);
+    return localMs !== null ? { ...base, updatedAt: new Date(localMs).toISOString() } : base;
+  }
+
+  return { ...DEFAULT_SYNC_LEARNER_PROFILE };
+}
+
+export function mergeCompletedLabs(local?: string[], cloud?: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const id of [...(cloud ?? []), ...(local ?? [])]) {
+    if (typeof id === "string" && id.trim() && !seen.has(id)) {
+      seen.add(id);
+      out.push(id);
+    }
+  }
+  return out;
+}
+
+const VALID_SKILL_AXES: ReadonlyArray<SkillAxis> = [
+  "formulas",
+  "data_cleaning",
+  "pivot_analytics",
+  "visualization",
+  "speed_shortcuts",
+  "automation",
+];
+
+export function mergePlacementBonus(
+  local?: Partial<Record<SkillAxis, number>>,
+  cloud?: Partial<Record<SkillAxis, number>>
+): Partial<Record<SkillAxis, number>> {
+  const merged: Partial<Record<SkillAxis, number>> = {};
+  for (const axis of VALID_SKILL_AXES) {
+    const locVal = local?.[axis];
+    const cldVal = cloud?.[axis];
+    const validLoc = typeof locVal === "number" && Number.isFinite(locVal) ? Math.min(100, Math.max(0, locVal)) : undefined;
+    const validCld = typeof cldVal === "number" && Number.isFinite(cldVal) ? Math.min(100, Math.max(0, cldVal)) : undefined;
+    if (validLoc !== undefined || validCld !== undefined) {
+      merged[axis] = Math.max(validLoc ?? 0, validCld ?? 0);
+    }
+  }
+  return merged;
+}
+
+export function mergeMockExamSessions(
+  local?: LocalMockExamSession[],
+  cloud?: LocalMockExamSession[]
+): LocalMockExamSession[] {
+  const byId = new Map<string, LocalMockExamSession>();
+  for (const session of [...(cloud ?? []), ...(local ?? [])]) {
+    if (!session || typeof session.localExamId !== "string" || !session.localExamId.trim()) {
+      continue;
+    }
+    const prev = byId.get(session.localExamId);
+    if (!prev || session.scorePct > prev.scorePct) {
+      byId.set(session.localExamId, session);
+    }
+  }
+  return Array.from(byId.values())
+    .sort((a, b) => b.completedAt.localeCompare(a.completedAt))
+    .slice(0, 50);
+}
+
 /**
  * Pure deterministic Idempotent Guest-to-Cloud Merge (PRD.md §10.2).
  * - Duplicate clientSyncId returns identical result without re-mutating state.
@@ -327,6 +461,17 @@ export function mergeLocalAndCloudState(
     }
   }
 
+  const mergedProfile =
+    local.learnerProfile || cloud.learnerProfile
+      ? mergeLearnerProfile(local.learnerProfile, cloud.learnerProfile)
+      : undefined;
+  const mergedLabs = mergeCompletedLabs(local.completedLabs, cloud.completedLabs);
+  const mergedPlacementBonus = mergePlacementBonus(local.placementBonus, cloud.placementBonus);
+  const mergedExamSessions = mergeMockExamSessions(
+    local.mockExamSessions,
+    cloud.mockExamSessions
+  );
+
   const merged: SyncStateBundle = {
     progress: mergedProgress,
     workbooks: mergedWorkbooks,
@@ -334,6 +479,16 @@ export function mergeLocalAndCloudState(
     dojoRecords: mergedDojo,
     activityLog: mergedActivity,
     preferences: mergePreferences(local.preferences, cloud.preferences),
+    ...(mergedProfile ? { learnerProfile: mergedProfile } : {}),
+    ...(local.completedLabs !== undefined || cloud.completedLabs !== undefined
+      ? { completedLabs: mergedLabs }
+      : {}),
+    ...(local.placementBonus !== undefined || cloud.placementBonus !== undefined
+      ? { placementBonus: mergedPlacementBonus }
+      : {}),
+    ...(local.mockExamSessions !== undefined || cloud.mockExamSessions !== undefined
+      ? { mockExamSessions: mergedExamSessions }
+      : {}),
     processedSyncIds: [...existingSyncIds, clientSyncId],
   };
 
@@ -370,5 +525,13 @@ export function recomputeDeterministicXp(bundle: SyncStateBundle): number {
     (acc, r) => acc + Math.min(60, Math.round(r.bestScore / 10)),
     0
   );
-  return missionXp + drillXp + dojoXp;
+  const labsXp = (bundle.completedLabs?.length ?? 0) * 25;
+  const passedSeeds = new Set<string>();
+  for (const s of bundle.mockExamSessions ?? []) {
+    if (s.scorePct >= 70 && typeof s.seed === "string" && s.seed.trim()) {
+      passedSeeds.add(s.seed.trim());
+    }
+  }
+  const examXp = Math.min(150, passedSeeds.size * 25);
+  return missionXp + drillXp + dojoXp + labsXp + examXp;
 }

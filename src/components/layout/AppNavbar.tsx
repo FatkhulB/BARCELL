@@ -20,6 +20,7 @@ import {
   Settings,
   Stethoscope,
   Sun,
+  Trophy,
   Volume2,
   VolumeX,
   X,
@@ -32,6 +33,7 @@ import { cn } from "@/lib/utils";
 const NAV_LINKS = [
   { href: "/dashboard", label: "Hub", icon: LayoutDashboard },
   { href: "/tracks", label: "Roadmap", icon: Compass },
+  { href: "/leaderboard", label: "Leaderboard", icon: Trophy },
   { href: "/labs", label: "PowerLabs", icon: FlaskConical },
   { href: "/dojo", label: "Dojo", icon: Keyboard },
   { href: "/clinic", label: "Clinic", icon: Stethoscope },
@@ -87,10 +89,10 @@ export function AppNavbar() {
     <header className="sticky top-0 z-40 h-14 border-b border-[var(--color-border)] bg-[var(--color-card)]/95 backdrop-blur-sm">
       <div className="mx-auto flex h-full max-w-[1440px] items-center justify-between gap-2 px-3 sm:px-5">
         {/* Brand + Primary Nav */}
-        <div className="flex items-center gap-3">
+        <div className="flex min-w-0 items-center gap-2 xl:gap-3">
           <Link
             href="/"
-            className="flex items-center gap-2 rounded-lg px-1 py-1 font-bold tracking-tight text-[var(--color-foreground)] transition-opacity hover:opacity-90"
+            className="flex shrink-0 items-center gap-2 rounded-lg px-1 py-1 font-bold tracking-tight text-[var(--color-foreground)] transition-opacity hover:opacity-90"
           >
             <BarcellLogoMark />
             <span className="text-base font-bold">
@@ -109,13 +111,13 @@ export function AppNavbar() {
                   key={item.href}
                   href={item.href}
                   className={cn(
-                    "inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium transition-colors",
+                    "inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-1.5 py-1.5 text-[13px] font-medium transition-colors 2xl:gap-1.5 2xl:px-2.5 2xl:text-sm",
                     active
                       ? "bg-[var(--color-primary)] text-[var(--color-on-primary)]"
                       : "text-[var(--color-muted-foreground)] hover:bg-[var(--color-muted)] hover:text-[var(--color-foreground)]"
                   )}
                 >
-                  <Icon className="h-4 w-4" aria-hidden="true" />
+                  <Icon className="h-3.5 w-3.5 2xl:h-4 2xl:w-4" aria-hidden="true" />
                   <span>{item.label}</span>
                 </Link>
               );
@@ -124,13 +126,13 @@ export function AppNavbar() {
         </div>
 
         {/* Right Utility Controls */}
-        <div className="flex items-center gap-1.5 sm:gap-2">
+        <div className="flex shrink-0 items-center gap-1.5">
           {/* Interactive Tier & Mode Picker Trigger (Opens Bari Character Popup) */}
           <button
             type="button"
             onClick={() => setTierPickerOpen(true)}
             title="Ubah Level Tier Excel (Pemula → Pro) & Mode Tutorial/Challenge bersama Bari"
-            className="tabular-cell inline-flex items-center gap-1.5 rounded-full border border-[var(--color-primary)]/40 bg-[var(--color-primary)]/10 px-2.5 py-1 text-xs font-bold text-[var(--color-primary)] transition-colors hover:bg-[var(--color-primary)] hover:text-[var(--color-on-primary)]"
+            className="tabular-cell inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--color-primary)]/40 bg-[var(--color-primary)]/10 px-2.5 py-1 text-xs font-bold text-[var(--color-primary)] transition-colors hover:bg-[var(--color-primary)] hover:text-[var(--color-on-primary)]"
           >
             {learnerProfile.preferredMode === "challenge" ? (
               <Flame className="h-3.5 w-3.5" aria-hidden="true" />
@@ -138,7 +140,7 @@ export function AppNavbar() {
               <GraduationCap className="h-3.5 w-3.5" aria-hidden="true" />
             )}
             <span>Tier {learnerProfile.selectedTier}</span>
-            <span className="hidden sm:inline">
+            <span className="hidden 2xl:inline">
               · {learnerProfile.preferredMode === "challenge" ? "Challenge" : "Tutorial"}
             </span>
           </button>
@@ -147,11 +149,11 @@ export function AppNavbar() {
           <button
             type="button"
             onClick={openPalette}
-            className="hidden items-center gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-muted)]/60 px-2.5 py-1.5 text-xs font-medium text-[var(--color-muted-foreground)] transition-colors hover:border-[var(--color-primary)] hover:text-[var(--color-foreground)] md:inline-flex"
+            className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--color-border)] bg-[var(--color-muted)]/60 px-2 py-1.5 text-xs font-medium text-[var(--color-muted-foreground)] transition-colors hover:border-[var(--color-primary)] hover:text-[var(--color-foreground)] md:inline-flex"
             title="Buka Command Palette (Ctrl/Cmd + K)"
           >
             <Search className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Cari fungsi / misi...</span>
+            <span className="hidden 2xl:inline">Cari fungsi / misi...</span>
             <kbd className="tabular-cell rounded border border-[var(--color-border)] bg-[var(--color-card)] px-1.5 py-0.5 text-[10px] font-semibold">
               {preferences.osKeymap === "mac" ? "⌘K" : "Ctrl+K"}
             </kbd>
@@ -160,7 +162,7 @@ export function AppNavbar() {
           {/* Streak Pill */}
           <Link
             href="/dashboard"
-            className="tabular-cell hidden items-center gap-1 rounded-full border border-[var(--color-border)] bg-[var(--color-muted)]/60 px-2.5 py-1 text-xs font-semibold text-[var(--color-foreground)] sm:inline-flex"
+            className="tabular-cell hidden shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-[var(--color-border)] bg-[var(--color-muted)]/60 px-2 py-1 text-xs font-semibold text-[var(--color-foreground)] sm:inline-flex"
             title="Daily Streak Latihan"
           >
             <Flame className="h-3.5 w-3.5 text-[var(--color-accent)]" aria-hidden="true" />
@@ -171,23 +173,35 @@ export function AppNavbar() {
           <Link
             href="/settings"
             className={cn(
-              "hidden items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors xl:inline-flex",
-              syncStatus === "synced" && cloudUserEmail
+              "hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-1 text-xs font-medium transition-colors sm:inline-flex 2xl:px-2.5",
+              cloudUserEmail && syncStatus === "synced"
                 ? "border-[var(--color-success)]/40 bg-[var(--color-success)]/10 text-[var(--color-success)]"
-                : "border-[var(--color-border)] bg-[var(--color-muted)]/60 text-[var(--color-muted-foreground)] hover:text-[var(--color-foreground)]"
+                : cloudUserEmail && syncStatus === "syncing"
+                  ? "border-[var(--color-primary)]/40 bg-[var(--color-primary)]/10 text-[var(--color-primary)]"
+                  : cloudUserEmail && syncStatus === "error"
+                    ? "border-[var(--color-destructive)]/40 bg-[var(--color-destructive)]/10 text-[var(--color-destructive)]"
+                    : "border-[var(--color-border)] bg-[var(--color-muted)]/60 text-[var(--color-muted-foreground)] hover:text-[var(--color-foreground)]"
             )}
             title={
               cloudUserEmail
-                ? `Cloud Sync aktif (${cloudUserEmail})`
-                : "Local Sandbox (IndexedDB) — Klik untuk atur Supabase Pribadi"
+                ? `Cloud Auto-Sync aktif (${cloudUserEmail})`
+                : "Local Sandbox (IndexedDB) — Klik untuk masuk Supabase Pribadi"
             }
           >
-            {syncStatus === "synced" && cloudUserEmail ? (
+            {cloudUserEmail && syncStatus !== "error" ? (
               <Cloud className="h-3.5 w-3.5" aria-hidden="true" />
             ) : (
               <CloudOff className="h-3.5 w-3.5" aria-hidden="true" />
             )}
-            <span>{cloudUserEmail ? "Cloud Synced" : "Local Sandbox"}</span>
+            <span className="hidden 2xl:inline">
+              {cloudUserEmail
+                ? syncStatus === "syncing"
+                  ? "Menyinkronkan..."
+                  : syncStatus === "error"
+                    ? "Sync Error"
+                    : "Cloud Synced"
+                : "Local Sandbox"}
+            </span>
           </Link>
 
           {/* Tactile Audio Toggle */}
