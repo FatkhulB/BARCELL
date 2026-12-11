@@ -134,12 +134,12 @@ export function AppNavbar() {
 
   return (
     <header className="sticky top-0 z-40 h-14 border-b border-[var(--color-border)] bg-[var(--color-card)]/95 backdrop-blur-sm">
-      <div className="mx-auto flex h-full max-w-[1440px] items-center justify-between gap-3 px-3 sm:px-5">
+      <div className="mx-auto flex h-full max-w-[1600px] items-center justify-between gap-3 px-3 sm:px-5 xl:px-6">
         {/* Brand + Primary Nav */}
-        <div className="flex min-w-0 flex-1 items-center gap-2 xl:gap-3">
+        <div className="flex min-w-0 flex-1 items-center gap-2.5 xl:gap-3.5">
           <Link
             href="/"
-            className="flex shrink-0 items-center gap-2 rounded-lg px-1 py-1 font-bold tracking-tight text-[var(--color-foreground)] transition-opacity hover:opacity-90"
+            className="flex h-9 shrink-0 items-center gap-2 rounded-lg px-1 font-bold tracking-tight text-[var(--color-foreground)] transition-opacity hover:opacity-90"
           >
             <BarcellLogoMark />
             <span className="text-base font-bold">
@@ -150,7 +150,7 @@ export function AppNavbar() {
           {/* Medium Laptop Nav (1024px–1279px): 4 core links + Practice/Lab menu -> guaranteed zero overlap */}
           <nav
             aria-label="Navigasi Bootcamp Utama"
-            className="hidden items-center gap-0.5 lg:flex xl:hidden"
+            className="hidden items-center gap-1 lg:flex xl:hidden"
           >
             {PRIMARY_LINKS.map((item) => {
               const Icon = item.icon;
@@ -162,9 +162,9 @@ export function AppNavbar() {
                   key={item.href}
                   href={item.href}
                   className={cn(
-                    "inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-1.5 py-1.5 text-[13px] font-medium transition-colors",
+                    "inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-[13px] font-medium transition-colors",
                     active
-                      ? "bg-[var(--color-primary)] text-[var(--color-on-primary)]"
+                      ? "bg-[var(--color-primary)] text-[var(--color-on-primary)] shadow-xs"
                       : "text-[var(--color-muted-foreground)] hover:bg-[var(--color-muted)] hover:text-[var(--color-foreground)]"
                   )}
                 >
@@ -181,9 +181,9 @@ export function AppNavbar() {
                 aria-expanded={practiceMenuOpen}
                 onClick={() => setPracticeMenuOpen((v) => !v)}
                 className={cn(
-                  "inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-1.5 py-1.5 text-[13px] font-medium transition-colors",
+                  "inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 text-[13px] font-medium transition-colors",
                   practiceGroupActive
-                    ? "bg-[var(--color-primary)] text-[var(--color-on-primary)]"
+                    ? "bg-[var(--color-primary)] text-[var(--color-on-primary)] shadow-xs"
                     : "text-[var(--color-muted-foreground)] hover:bg-[var(--color-muted)] hover:text-[var(--color-foreground)]"
                 )}
               >
@@ -236,8 +236,11 @@ export function AppNavbar() {
             </div>
           </nav>
 
-          {/* Wide Desktop Nav (>= 1280px): All 8 bootcamp destinations inline */}
-          <nav aria-label="Navigasi Bootcamp Utama" className="hidden items-center gap-0.5 xl:flex">
+          {/* Wide Desktop Nav (>= 1280px): 8 bootcamp links inside isolated scroll-safe flex lane */}
+          <nav
+            aria-label="Navigasi Bootcamp Utama"
+            className="hidden min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden xl:flex 2xl:gap-1"
+          >
             {NAV_LINKS.map((item) => {
               const Icon = item.icon;
               const active =
@@ -248,13 +251,13 @@ export function AppNavbar() {
                   key={item.href}
                   href={item.href}
                   className={cn(
-                    "inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1.5 text-[13px] font-medium transition-colors 2xl:gap-1.5 2xl:px-2.5 2xl:text-sm",
+                    "inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-[13px] font-medium transition-colors 2xl:px-2.5",
                     active
-                      ? "bg-[var(--color-primary)] text-[var(--color-on-primary)]"
+                      ? "bg-[var(--color-primary)] text-[var(--color-on-primary)] shadow-xs"
                       : "text-[var(--color-muted-foreground)] hover:bg-[var(--color-muted)] hover:text-[var(--color-foreground)]"
                   )}
                 >
-                  <Icon className="h-3.5 w-3.5 2xl:h-4 2xl:w-4" aria-hidden="true" />
+                  <Icon className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>{item.label}</span>
                 </Link>
               );
@@ -269,12 +272,12 @@ export function AppNavbar() {
             type="button"
             onClick={() => setTierPickerOpen(true)}
             title="Ubah Level Tier Excel (Pemula → Pro) & Mode Tutorial/Challenge bersama Bari"
-            className="tabular-cell inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--color-primary)]/40 bg-[var(--color-primary)]/10 px-2.5 py-1 text-xs font-bold text-[var(--color-primary)] transition-colors hover:bg-[var(--color-primary)] hover:text-[var(--color-on-primary)]"
+            className="tabular-cell inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--color-primary)]/40 bg-[var(--color-primary)]/10 px-2.5 text-xs font-bold text-[var(--color-primary)] transition-colors hover:bg-[var(--color-primary)] hover:text-[var(--color-on-primary)]"
           >
             {learnerProfile.preferredMode === "challenge" ? (
-              <Flame className="h-3.5 w-3.5" aria-hidden="true" />
+              <Flame className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             ) : (
-              <GraduationCap className="h-3.5 w-3.5" aria-hidden="true" />
+              <GraduationCap className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             )}
             <span>Tier {learnerProfile.selectedTier}</span>
             <span className="hidden 2xl:inline">
@@ -286,12 +289,12 @@ export function AppNavbar() {
           <button
             type="button"
             onClick={openPalette}
-            className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--color-border)] bg-[var(--color-muted)]/60 px-2 py-1.5 text-xs font-medium text-[var(--color-muted-foreground)] transition-colors hover:border-[var(--color-primary)] hover:text-[var(--color-foreground)] md:inline-flex"
+            className="hidden h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--color-border)] bg-[var(--color-muted)]/60 px-2.5 text-xs font-medium text-[var(--color-muted-foreground)] transition-colors hover:border-[var(--color-primary)] hover:text-[var(--color-foreground)] md:inline-flex"
             title="Buka Command Palette (Ctrl/Cmd + K)"
           >
-            <Search className="h-3.5 w-3.5" aria-hidden="true" />
-            <span className="hidden 2xl:inline">Cari fungsi / misi...</span>
-            <kbd className="tabular-cell rounded border border-[var(--color-border)] bg-[var(--color-card)] px-1.5 py-0.5 text-[10px] font-semibold">
+            <Search className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span className="hidden 2xl:inline">Cari...</span>
+            <kbd className="tabular-cell rounded border border-[var(--color-border)] bg-[var(--color-card)] px-1.5 py-0.5 text-[10px] font-semibold leading-none">
               {preferences.osKeymap === "mac" ? "⌘K" : "Ctrl+K"}
             </kbd>
           </button>
@@ -299,10 +302,10 @@ export function AppNavbar() {
           {/* Streak Pill */}
           <Link
             href="/dashboard"
-            className="tabular-cell hidden shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-[var(--color-border)] bg-[var(--color-muted)]/60 px-2 py-1 text-xs font-semibold text-[var(--color-foreground)] sm:inline-flex"
+            className="tabular-cell hidden h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-[var(--color-border)] bg-[var(--color-muted)]/60 px-2.5 text-xs font-semibold text-[var(--color-foreground)] sm:inline-flex"
             title="Daily Streak Latihan"
           >
-            <Flame className="h-3.5 w-3.5 text-[var(--color-accent)]" aria-hidden="true" />
+            <Flame className="h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]" aria-hidden="true" />
             <span>{streaks.currentStreak}h</span>
           </Link>
 
@@ -310,7 +313,7 @@ export function AppNavbar() {
           <Link
             href="/settings"
             className={cn(
-              "hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-1 text-xs font-medium transition-colors sm:inline-flex 2xl:px-2.5",
+              "hidden h-8 w-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border text-xs font-medium transition-colors sm:inline-flex 2xl:w-auto 2xl:px-2.5",
               cloudUserEmail && syncStatus === "synced"
                 ? "border-[var(--color-success)]/40 bg-[var(--color-success)]/10 text-[var(--color-success)]"
                 : cloudUserEmail && syncStatus === "syncing"
@@ -326,20 +329,22 @@ export function AppNavbar() {
             }
           >
             {cloudUserEmail && syncStatus !== "error" ? (
-              <Cloud className="h-3.5 w-3.5" aria-hidden="true" />
+              <Cloud className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             ) : (
-              <CloudOff className="h-3.5 w-3.5" aria-hidden="true" />
+              <CloudOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             )}
             <span className="hidden 2xl:inline">
               {cloudUserEmail
                 ? syncStatus === "syncing"
-                  ? "Menyinkronkan..."
+                  ? "Sync..."
                   : syncStatus === "error"
-                    ? "Sync Error"
-                    : "Cloud Synced"
-                : "Local Sandbox"}
+                    ? "Error"
+                    : "Synced"
+                : "Offline"}
             </span>
           </Link>
+
+          <span className="mx-0.5 hidden h-4 w-px bg-[var(--color-border)] sm:block" aria-hidden="true" />
 
           {/* Tactile Audio Toggle */}
           <button
@@ -347,7 +352,7 @@ export function AppNavbar() {
             onClick={() => updatePreferences({ audioEnabled: !preferences.audioEnabled })}
             aria-label={preferences.audioEnabled ? "Matikan audio taktil" : "Nyalakan audio taktil"}
             title={preferences.audioEnabled ? "Audio Taktil: Nyala" : "Audio Taktil: Mati"}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] text-[var(--color-muted-foreground)] hover:text-[var(--color-foreground)]"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] text-[var(--color-muted-foreground)] transition-colors hover:text-[var(--color-foreground)]"
           >
             {preferences.audioEnabled ? (
               <Volume2 className="h-4 w-4 text-[var(--color-primary)]" aria-hidden="true" />
@@ -366,7 +371,7 @@ export function AppNavbar() {
             }}
             aria-label="Ubah tema terang atau gelap"
             title="Toggle Light / Dark Studio"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] text-[var(--color-muted-foreground)] hover:text-[var(--color-foreground)]"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] text-[var(--color-muted-foreground)] transition-colors hover:text-[var(--color-foreground)]"
           >
             <Sun className="hidden h-4 w-4 dark:block" aria-hidden="true" />
             <Moon className="block h-4 w-4 dark:hidden" aria-hidden="true" />
@@ -377,7 +382,7 @@ export function AppNavbar() {
             href="/settings"
             aria-label="Pengaturan Barcell & Sinkronisasi Supabase"
             className={cn(
-              "inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] transition-colors",
+              "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] transition-colors",
               pathname === "/settings"
                 ? "border-[var(--color-primary)] text-[var(--color-primary)]"
                 : "text-[var(--color-muted-foreground)] hover:text-[var(--color-foreground)]"
@@ -391,7 +396,7 @@ export function AppNavbar() {
             type="button"
             onClick={() => setMobileOpen((v) => !v)}
             aria-label="Buka menu navigasi"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] text-[var(--color-foreground)] lg:hidden"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] text-[var(--color-foreground)] lg:hidden"
           >
             {mobileOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
           </button>
@@ -451,17 +456,41 @@ export function AppNavbar() {
             <Link
               href="/capstone"
               onClick={() => setMobileOpen(false)}
-              className="flex items-center gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-background)] px-3 py-2.5 text-sm font-medium"
+              className={cn(
+                "flex items-center gap-2 rounded-lg border px-3 py-2.5 text-sm font-medium",
+                pathname === "/capstone" || pathname?.startsWith("/capstone/")
+                  ? "border-[var(--color-primary)] bg-[var(--color-primary)] text-[var(--color-on-primary)]"
+                  : "border-[var(--color-border)] bg-[var(--color-background)] text-[var(--color-foreground)]"
+              )}
             >
-              <FlaskConical className="h-4 w-4 text-[var(--color-accent)]" aria-hidden="true" />
+              <FlaskConical
+                className={cn(
+                  "h-4 w-4",
+                  pathname === "/capstone" || pathname?.startsWith("/capstone/")
+                    ? "text-[var(--color-on-primary)]"
+                    : "text-[var(--color-accent)]"
+                )}
+                aria-hidden="true"
+              />
               <span>Capstone .xlsx</span>
             </Link>
             <Link
               href="/exam"
               onClick={() => setMobileOpen(false)}
-              className="flex items-center gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-background)] px-3 py-2.5 text-sm font-medium"
+              className={cn(
+                "flex items-center gap-2 rounded-lg border px-3 py-2.5 text-sm font-medium",
+                pathname === "/exam"
+                  ? "border-[var(--color-primary)] bg-[var(--color-primary)] text-[var(--color-on-primary)]"
+                  : "border-[var(--color-border)] bg-[var(--color-background)] text-[var(--color-foreground)]"
+              )}
             >
-              <Zap className="h-4 w-4 text-[var(--color-primary)]" aria-hidden="true" />
+              <ShieldCheck
+                className={cn(
+                  "h-4 w-4",
+                  pathname === "/exam" ? "text-[var(--color-on-primary)]" : "text-[var(--color-primary)]"
+                )}
+                aria-hidden="true"
+              />
               <span>Mock Exam</span>
             </Link>
           </div>
