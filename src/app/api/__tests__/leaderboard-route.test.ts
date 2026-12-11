@@ -157,4 +157,18 @@ describe("GET /api/leaderboard", () => {
     expect(tierData.totalPlayers).toBe(1);
     expect(tierData.entries[0].displayName).toBe("Dina Analitik");
   });
+
+  it("identifies anonymous / email-less multi-user accounts cleanly by user_id", async () => {
+    mockLbState.user = { id: "uuid-mid-2", email: "", is_anonymous: true } as unknown as {
+      id: string;
+      email: string;
+    };
+    const res = await getLeaderboard(new Request("http://localhost/api/leaderboard"));
+    expect(res.status).toBe(200);
+    const data = await res.json();
+    expect(data.signedInUserId).toBe("uuid-mid-2");
+    expect(data.isAnonymous).toBe(true);
+    expect(data.currentUserEntry?.displayName).toBe("Dina Analitik");
+    expect(data.currentUserEntry?.isCurrentUser).toBe(true);
+  });
 });

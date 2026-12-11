@@ -5,6 +5,7 @@ import Link from "next/link";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowRight,
+  Cloud,
   Flame,
   GraduationCap,
   Layers,
@@ -14,6 +15,7 @@ import {
 } from "lucide-react";
 import { BariMascot } from "@/components/mascot/BariMascot";
 import { CelebrationBurst } from "@/components/motion/MotionPrimitives";
+import { useBarcellStore } from "@/lib/storage/store";
 import type {
   GradeResult,
   MissionBranchVariant,
@@ -69,6 +71,7 @@ export function PostCompletionBariModal({
   onContinueSameTopic,
   onRetryInChallenge,
 }: PostCompletionBariModalProps) {
+  const { cloudUserId, setAccountModalOpen } = useBarcellStore();
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -281,6 +284,23 @@ export function PostCompletionBariModal({
               </Link>
             )}
           </div>
+
+          {/* Optional Guest Save Prompt */}
+          {!cloudUserId && gradeResult.stars >= 1 && (
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--color-primary)]/30 bg-[var(--color-primary)]/8 px-3 py-2 text-xs">
+              <span className="text-[var(--color-muted-foreground)]">
+                Progres ini tersimpan di browser. Simpan ke cloud agar aman &amp; masuk Leaderboard?
+              </span>
+              <button
+                type="button"
+                onClick={() => setAccountModalOpen(true)}
+                className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[var(--color-primary)] px-2.5 py-1 font-bold text-[var(--color-on-primary)]"
+              >
+                <Cloud className="h-3 w-3" aria-hidden="true" />
+                <span>Daftar / Masuk</span>
+              </button>
+            </div>
+          )}
 
           {/* Secondary Utility Actions */}
           <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--color-border)] pt-3">

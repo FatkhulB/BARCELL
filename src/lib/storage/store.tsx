@@ -46,8 +46,17 @@ import {
   type SyncStateBundle,
 } from "@/lib/sync/merge-logic";
 import { getBrowserSupabaseClient, isSupabaseConfigured } from "@/lib/supabase/client";
+import { getSupabasePublicKey, getSupabaseUrl } from "@/lib/supabase/env";
 
 export type SyncStatus = "local" | "syncing" | "synced" | "error";
+
+export interface AuthCapabilities {
+  checked: boolean;
+  mailerAutoconfirm: boolean;
+  anonymousEnabled: boolean;
+}
+
+const CLOUD_OWNER_STORAGE_KEY = "barcell_cloud_owner_uid";
 
 interface BarcellStoreValue {
   hydrated: boolean;
@@ -55,6 +64,8 @@ interface BarcellStoreValue {
   learnerProfile: LearnerProfile;
   tierPickerOpen: boolean;
   setTierPickerOpen: (open: boolean) => void;
+  accountModalOpen: boolean;
+  setAccountModalOpen: (open: boolean) => void;
   updateLearnerProfile: (patch: Partial<LearnerProfile>) => void;
   progress: Record<string, LocalMissionProgress>;
   workbooks: Record<string, LocalWorkbookDraft>;
@@ -74,7 +85,12 @@ interface BarcellStoreValue {
   totalCasesCount: number;
   completedSubchaptersCount: number;
   syncStatus: SyncStatus;
+  cloudUserId: string | null;
   cloudUserEmail: string | null;
+  cloudUserLabel: string | null;
+  isAnonymousCloudUser: boolean;
+  lastSyncedAt: string | null;
+  authCapabilities: AuthCapabilities;
   supabaseAvailable: boolean;
   lastSyncMessage: string | null;
   updatePreferences: (patch: Partial<UserPreferences>) => void;
@@ -91,6 +107,7 @@ interface BarcellStoreValue {
   recordPlacementBonus: (scores: Partial<Record<SkillAxis, number>>) => void;
   recordMockExamResult: (session: LocalMockExamSession) => void;
   triggerCloudSync: () => Promise<void>;
+  signOutCloudAccount: () => Promise<void>;
   exportLocalBackupJson: () => string;
   importLocalBackupJson: (jsonText: string) => boolean;
   resetLocalSandbox: () => Promise<void>;
@@ -102,7 +119,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   theme: "light",
   audioEnabled: false,
   reducedMotion: false,
-  displayName: "Fatkhul Barri",
+  displayName: "Pelajar Barcell",
 };
 
 export const DEFAULT_LEARNER_PROFILE: LearnerProfile = {
@@ -339,6 +356,7 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
   const [preferences, setPreferences] = useState<UserPreferences>(DEFAULT_PREFERENCES);
   const [learnerProfile, setLearnerProfile] = useState<LearnerProfile>(DEFAULT_LEARNER_PROFILE);
   const [tierPickerOpen, setTierPickerOpen] = useState(false);
+  const [accountModalOpen, setAccountModalOpen] = useState(false);
   const preferencesRef = useRef<UserPreferences>(DEFAULT_PREFERENCES);
   const learnerProfileRef = useRef<LearnerProfile>(DEFAULT_LEARNER_PROFILE);
   const syncInFlightRef = useRef(false);
@@ -354,8 +372,16 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
   const [completedLabs, setCompletedLabs] = useState<string[]>([]);
   const [mockExamSessions, setMockExamSessions] = useState<LocalMockExamSession[]>([]);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>("local");
+  const [cloudUserId, setCloudUserId] = useState<string | null>(null);
   const [cloudUserEmail, setCloudUserEmail] = useState<string | null>(null);
+  const [isAnonymousCloudUser, setIsAnonymousCloudUser] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [lastSyncMessage, setLastSyncMessage] = useState<string | null>(null);
+  const [authCapabilities, setAuthCapabilities] = useState<AuthCapabilities>({
+    checked: false,
+    mailerAutoconfirm: false,
+    anonymousEnabled: false,
+  });
 
   const progressRef = useRef(progress);
   progressRef.current = progress;
@@ -373,6 +399,8 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
   completedLabsRef.current = completedLabs;
   const mockExamSessionsRef = useRef(mockExamSessions);
   mockExamSessionsRef.current = mockExamSessions;
+  const cloudUserIdRef = useRef(cloudUserId);
+  cloudUserIdRef.current = cloudUserId;
   const cloudUserEmailRef = useRef(cloudUserEmail);
   cloudUserEmailRef.current = cloudUserEmail;
 
@@ -465,29 +493,60 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
       }
     };
 
-    // Listen to Supabase personal session if configured
+    // Discover Supabase Auth capabilities (public settings endpoint) & subscribe to session
+    const sbUrl = getSupabaseUrl();
+    const sbKey = getSupabasePublicKey();
+    if (sbUrl && sbKey) {
+      fetch(`${sbUrl}/auth/v1/settings`, {
+        headers: { apikey: sbKey },
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((cfg) => {
+          if (!active || !cfg || typeof cfg !== "object") return;
+          const ext = (cfg as { external?: Record<string, unknown> }).external;
+          setAuthCapabilities({
+            checked: true,
+            mailerAutoconfirm: Boolean((cfg as { mailer_autoconfirm?: boolean }).mailer_autoconfirm),
+            anonymousEnabled: Boolean(ext?.anonymous_users),
+          });
+        })
+        .catch(() => {
+          if (active) {
+            setAuthCapabilities((prev) => ({ ...prev, checked: true }));
+          }
+        });
+    }
+
+    const applySignedInUser = (
+      user: { id?: string; email?: string | null; is_anonymous?: boolean } | null | undefined
+    ) => {
+      const uid = user?.id ?? null;
+      const email = user?.email?.trim() || null;
+      const anon = Boolean(user?.is_anonymous);
+      cloudUserIdRef.current = uid;
+      cloudUserEmailRef.current = email;
+      setCloudUserId(uid);
+      setCloudUserEmail(email);
+      setIsAnonymousCloudUser(anon);
+      if (uid) {
+        setSyncStatus("synced");
+        stripAuthCodeFromUrl();
+      } else {
+        initialCloudSyncDoneRef.current = false;
+        setSyncStatus("local");
+      }
+    };
+
     const sb = getBrowserSupabaseClient();
     if (sb) {
       sb.auth.getUser().then(({ data }) => {
-        if (active && data.user?.email) {
-          cloudUserEmailRef.current = data.user.email;
-          setCloudUserEmail(data.user.email);
-          setSyncStatus("synced");
-          stripAuthCodeFromUrl();
+        if (active) {
+          applySignedInUser(data.user);
         }
       });
       const { data: sub } = sb.auth.onAuthStateChange((_evt, session) => {
         if (!active) return;
-        const email = session?.user?.email ?? null;
-        cloudUserEmailRef.current = email;
-        setCloudUserEmail(email);
-        if (email) {
-          setSyncStatus("synced");
-          stripAuthCodeFromUrl();
-        } else {
-          initialCloudSyncDoneRef.current = false;
-          setSyncStatus("local");
-        }
+        applySignedInUser(session?.user ?? null);
       });
       return () => {
         active = false;
@@ -503,7 +562,7 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
   const triggerCloudSyncRef = useRef<() => Promise<void>>(async () => {});
 
   const scheduleAutoCloudSync = useCallback(() => {
-    if (!supabaseAvailable || !cloudUserEmailRef.current) return;
+    if (!supabaseAvailable || !cloudUserIdRef.current) return;
     if (autoSyncTimerRef.current) {
       clearTimeout(autoSyncTimerRef.current);
     }
@@ -728,8 +787,8 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
   );
 
   const triggerCloudSync = useCallback(async () => {
-    if (!supabaseAvailable || !cloudUserEmailRef.current) {
-      setLastSyncMessage("Mode Local Sandbox aktif — hubungkan Supabase di /settings untuk sinkron lintas perangkat.");
+    if (!supabaseAvailable || !cloudUserIdRef.current) {
+      setLastSyncMessage("Mode Local Sandbox aktif — daftar atau masuk untuk menyimpan & update progres di cloud.");
       return;
     }
     if (syncInFlightRef.current) return;
@@ -868,8 +927,9 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
       }
 
       setSyncStatus("synced");
+      setLastSyncedAt(new Date().toISOString());
       setLastSyncMessage(
-        `Tersinkronisasi otomatis ke Supabase: ${result.summary?.missionsMerged ?? 0} misi, ${result.summary?.workbooksSynced ?? 0} workbook, ${result.summary?.xpTotal ?? 0} XP, streak ${result.summary?.streakCurrent ?? 0} hari.`
+        `Tersinkronisasi ke Supabase: ${result.summary?.missionsMerged ?? 0} misi, ${result.summary?.workbooksSynced ?? 0} workbook, ${result.summary?.xpTotal ?? 0} XP, streak ${result.summary?.streakCurrent ?? 0} hari.`
       );
     } catch {
       setSyncStatus("error");
@@ -879,7 +939,7 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
       if (
         localMutationVersionRef.current > versionAtStart &&
         supabaseAvailable &&
-        cloudUserEmailRef.current
+        cloudUserIdRef.current
       ) {
         scheduleAutoCloudSync();
       }
@@ -888,18 +948,121 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
 
   triggerCloudSyncRef.current = triggerCloudSync;
 
+  const clearWorkspaceProgress = useCallback(async (resetIdentity: boolean) => {
+    const db = getBarcellDb();
+    if (db) {
+      await Promise.all([
+        db.progress.clear(),
+        db.workbooks.clear(),
+        db.drillItems.clear(),
+        db.dojoRecords.clear(),
+        db.activityLog.clear(),
+        ...(resetIdentity
+          ? [
+              db.preferences.put({
+                id: "me",
+                ...preferencesRef.current,
+                displayName: DEFAULT_PREFERENCES.displayName,
+                updatedAt: undefined,
+              }),
+            ]
+          : []),
+      ]);
+    }
+    if (typeof window !== "undefined") {
+      window.localStorage.removeItem("barcell_placement_bonus");
+      window.localStorage.removeItem("barcell_completed_labs");
+      window.localStorage.removeItem("barcell_learner_profile");
+      window.localStorage.removeItem("barcell_mock_exam_sessions");
+    }
+    progressRef.current = {};
+    workbooksRef.current = {};
+    drillItemsRef.current = {};
+    dojoRecordsRef.current = {};
+    activityLogRef.current = {};
+    placementBonusRef.current = {};
+    completedLabsRef.current = [];
+    mockExamSessionsRef.current = [];
+    learnerProfileRef.current = DEFAULT_LEARNER_PROFILE;
+    setProgress({});
+    setWorkbooks({});
+    setDrillItems({});
+    setDojoRecords({});
+    setActivityLog({});
+    setPlacementBonus({});
+    setCompletedLabs([]);
+    setMockExamSessions([]);
+    setLearnerProfile(DEFAULT_LEARNER_PROFILE);
+    if (resetIdentity) {
+      const nextPrefs: UserPreferences = {
+        ...preferencesRef.current,
+        displayName: DEFAULT_PREFERENCES.displayName,
+      };
+      delete nextPrefs.updatedAt;
+      preferencesRef.current = nextPrefs;
+      setPreferences(nextPrefs);
+    }
+  }, []);
+
+  const resetLocalSandbox = useCallback(async () => {
+    await clearWorkspaceProgress(false);
+  }, [clearWorkspaceProgress]);
+
+  const signOutCloudAccount = useCallback(async () => {
+    if (autoSyncTimerRef.current) {
+      clearTimeout(autoSyncTimerRef.current);
+      autoSyncTimerRef.current = null;
+    }
+    const sb = getBrowserSupabaseClient();
+    if (sb) {
+      await sb.auth.signOut().catch(() => {});
+    }
+    if (typeof window !== "undefined") {
+      window.localStorage.removeItem(CLOUD_OWNER_STORAGE_KEY);
+    }
+    initialCloudSyncDoneRef.current = false;
+    cloudUserIdRef.current = null;
+    cloudUserEmailRef.current = null;
+    setCloudUserId(null);
+    setCloudUserEmail(null);
+    setIsAnonymousCloudUser(false);
+    setLastSyncedAt(null);
+    setSyncStatus("local");
+    await clearWorkspaceProgress(true);
+    setLastSyncMessage("Anda telah keluar. Cache lokal dibersihkan agar aman untuk pengguna berikutnya.");
+  }, [clearWorkspaceProgress]);
+
   useEffect(() => {
-    if (hydrated && cloudUserEmail && supabaseAvailable && !initialCloudSyncDoneRef.current) {
+    if (!hydrated) return;
+    if (cloudUserId && supabaseAvailable && !initialCloudSyncDoneRef.current) {
       initialCloudSyncDoneRef.current = true;
-      void triggerCloudSync();
-    } else if (!cloudUserEmail) {
+      let cancelled = false;
+      (async () => {
+        if (typeof window !== "undefined") {
+          const prevOwner = window.localStorage.getItem(CLOUD_OWNER_STORAGE_KEY);
+          if (prevOwner && prevOwner !== cloudUserId) {
+            // Prevent User A's cached browser progress from merging into User B's cloud account.
+            await clearWorkspaceProgress(true);
+          }
+          if (!cancelled) {
+            window.localStorage.setItem(CLOUD_OWNER_STORAGE_KEY, cloudUserId);
+          }
+        }
+        if (!cancelled) {
+          await triggerCloudSync();
+        }
+      })();
+      return () => {
+        cancelled = true;
+      };
+    } else if (!cloudUserId) {
       initialCloudSyncDoneRef.current = false;
       if (autoSyncTimerRef.current) {
         clearTimeout(autoSyncTimerRef.current);
         autoSyncTimerRef.current = null;
       }
     }
-  }, [cloudUserEmail, hydrated, supabaseAvailable, triggerCloudSync]);
+  }, [clearWorkspaceProgress, cloudUserId, hydrated, supabaseAvailable, triggerCloudSync]);
 
   useEffect(() => {
     return () => {
@@ -1033,42 +1196,9 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
     }
   }, [markLocalDirty]);
 
-  const resetLocalSandbox = useCallback(async () => {
-    const db = getBarcellDb();
-    if (db) {
-      await Promise.all([
-        db.progress.clear(),
-        db.workbooks.clear(),
-        db.drillItems.clear(),
-        db.dojoRecords.clear(),
-        db.activityLog.clear(),
-      ]);
-    }
-    if (typeof window !== "undefined") {
-      window.localStorage.removeItem("barcell_placement_bonus");
-      window.localStorage.removeItem("barcell_completed_labs");
-      window.localStorage.removeItem("barcell_learner_profile");
-      window.localStorage.removeItem("barcell_mock_exam_sessions");
-    }
-    progressRef.current = {};
-    workbooksRef.current = {};
-    drillItemsRef.current = {};
-    dojoRecordsRef.current = {};
-    activityLogRef.current = {};
-    placementBonusRef.current = {};
-    completedLabsRef.current = [];
-    mockExamSessionsRef.current = [];
-    learnerProfileRef.current = DEFAULT_LEARNER_PROFILE;
-    setProgress({});
-    setWorkbooks({});
-    setDrillItems({});
-    setDojoRecords({});
-    setActivityLog({});
-    setPlacementBonus({});
-    setCompletedLabs([]);
-    setMockExamSessions([]);
-    setLearnerProfile(DEFAULT_LEARNER_PROFILE);
-  }, []);
+  const cloudUserLabel = cloudUserId
+    ? cloudUserEmail || (isAnonymousCloudUser ? "Akun Tamu Cloud" : "Akun Barcell")
+    : null;
 
   const xpTotal = useMemo(() => {
     return recomputeDeterministicXp({
@@ -1162,6 +1292,8 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
       learnerProfile,
       tierPickerOpen,
       setTierPickerOpen,
+      accountModalOpen,
+      setAccountModalOpen,
       updateLearnerProfile,
       progress,
       workbooks,
@@ -1181,7 +1313,12 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
       totalCasesCount,
       completedSubchaptersCount,
       syncStatus,
+      cloudUserId,
       cloudUserEmail,
+      cloudUserLabel,
+      isAnonymousCloudUser,
+      lastSyncedAt,
+      authCapabilities,
       supabaseAvailable,
       lastSyncMessage,
       updatePreferences,
@@ -1193,13 +1330,18 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
       recordPlacementBonus,
       recordMockExamResult,
       triggerCloudSync,
+      signOutCloudAccount,
       exportLocalBackupJson,
       importLocalBackupJson,
       resetLocalSandbox,
     }),
     [
+      accountModalOpen,
       activityLog,
+      authCapabilities,
       cloudUserEmail,
+      cloudUserId,
+      cloudUserLabel,
       completedCasesCount,
       completedLabs,
       completedSubchaptersCount,
@@ -1208,7 +1350,9 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
       exportLocalBackupJson,
       hydrated,
       importLocalBackupJson,
+      isAnonymousCloudUser,
       lastSyncMessage,
+      lastSyncedAt,
       learnerProfile,
       levelInfo,
       maxStars,
@@ -1224,6 +1368,7 @@ export function BarcellStoreProvider({ children }: { children: React.ReactNode }
       recordPlacementBonus,
       resetLocalSandbox,
       saveWorkbookDraft,
+      signOutCloudAccount,
       skillRadar,
       streaks,
       supabaseAvailable,

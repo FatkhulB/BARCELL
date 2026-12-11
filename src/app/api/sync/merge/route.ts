@@ -76,7 +76,8 @@ const syncRequestSchema = z.object({
 async function loadCloudBundle(
   supabase: ServerSupabaseClient,
   userId: string,
-  fallbackPreferences: UserPreferences
+  fallbackPreferences: UserPreferences,
+  authDisplayNameHint?: string
 ): Promise<
   | {
       ok: true;
@@ -232,7 +233,7 @@ async function loadCloudBundle(
           displayName:
             typeof cloudUser.display_name === "string"
               ? cloudUser.display_name
-              : fallbackPreferences.displayName,
+              : authDisplayNameHint || fallbackPreferences.displayName,
           ...(cloudPrefsUpdatedAt ? { updatedAt: cloudPrefsUpdatedAt } : {}),
         }
       : fallbackPreferences,
@@ -352,8 +353,17 @@ export async function POST(req: Request) {
       );
     }
 
+    const authMeta = (user as { user_metadata?: Record<string, unknown> }).user_metadata;
+    const rawAuthName =
+      typeof authMeta?.full_name === "string"
+        ? authMeta.full_name.trim()
+        : typeof authMeta?.name === "string"
+          ? authMeta.name.trim()
+          : "";
+    const authDisplayNameHint = rawAuthName ? rawAuthName.slice(0, 60) : undefined;
+
     // 2. Fetch existing personal cloud state (needed for both merge and idempotent replay hydration)
-    const cloudLoad = await loadCloudBundle(supabase, user.id, bundle.preferences);
+    const cloudLoad = await loadCloudBundle(supabase, user.id, bundle.preferences, authDisplayNameHint);
     if (!cloudLoad.ok) {
       return NextResponse.json(
         { error: `Gagal membaca data cloud: ${cloudLoad.errorMessage}` },
@@ -377,6 +387,21 @@ export async function POST(req: Request) {
       clientSyncId
     );
 
+    const placeholderNames = new Set(["Pelajar Barcell", "Barcell Learner"]);
+    const currentMergedName = mergeResult.merged.preferences.displayName;
+    const resolvedDisplayName =
+      placeholderNames.has(currentMergedName.trim()) &&
+      cloudBundle.preferences.displayName &&
+      !placeholderNames.has(cloudBundle.preferences.displayName.trim())
+        ? cloudBundle.preferences.displayName.trim()
+        : currentMergedName;
+    mergeResult.merged.preferences.displayName = resolvedDisplayName;
+
+    const safeEmail =
+      typeof user.email === "string" && user.email.trim().length > 0
+        ? user.email.trim()
+        : `${user.id}@local.barcell`;
+
     const assertWriteOk = (label: string, res: { error?: { message: string } | null }) => {
       if (res.error) {
         throw new Error(`Gagal menyimpan ${label}: ${res.error.message}`);
@@ -389,8 +414,8 @@ export async function POST(req: Request) {
       await supabase.from("users").upsert(
         {
           id: user.id,
-          email: user.email ?? "",
-          display_name: mergeResult.merged.preferences.displayName,
+          email: safeEmail,
+          display_name: resolvedDisplayName,
           arg_separator: mergeResult.merged.preferences.argSeparator,
           os_keymap: mergeResult.merged.preferences.osKeymap,
           theme: mergeResult.merged.preferences.theme,

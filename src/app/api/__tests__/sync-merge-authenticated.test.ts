@@ -977,4 +977,79 @@ describe("POST /api/sync/merge (Authenticated Personal Supabase Path)", () => {
     const examWrite = mockState.writes.find((w) => w.table === "mock_exam_sessions");
     expect(examWrite?.op).toBe("upsert");
   });
+
+  it("assigns unique placeholder email and preserves registered displayName for new multi-user signups", async () => {
+    mockState.applyWritesToCloud = true;
+    const prevUser = mockState.user;
+    try {
+      mockState.user = {
+        id: "anon-user-uuid-9",
+        email: "",
+        user_metadata: { full_name: "Rina Analis" },
+      } as unknown as { id: string; email: string };
+      mockState.cloudRows.user_mission_progress = [];
+      mockState.cloudRows.saved_workbooks = [];
+      mockState.cloudRows.daily_activity_log = [];
+      mockState.cloudRows.users = {
+        id: "anon-user-uuid-9",
+        email: "anon-user-uuid-9@local.barcell",
+        display_name: "Rina Analis",
+        arg_separator: ";",
+        os_keymap: "mac",
+        theme: "light",
+        audio_enabled: false,
+        reduced_motion: false,
+        preferences_updated_at: null,
+      };
+
+      const res = await postSyncMerge(
+        new Request("http://localhost/api/sync/merge", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            clientSyncId: "sync-new-user-rina-1",
+            bundle: {
+              progress: {
+                "t0-anatomi-sel-aritmatika": {
+                  missionId: "t0-anatomi-sel-aritmatika",
+                  bestStars: 3,
+                  bestEfficiencyScore: 100,
+                  attemptsCount: 1,
+                  lastAttemptAt: "2026-12-11T10:00:00Z",
+                },
+              },
+              workbooks: {},
+              drillItems: {},
+              dojoRecords: {},
+              activityLog: {},
+              preferences: {
+                argSeparator: ";",
+                osKeymap: "mac",
+                theme: "dark",
+                audioEnabled: false,
+                reducedMotion: false,
+                displayName: "Pelajar Barcell",
+                updatedAt: "2026-12-11T10:01:00Z",
+              },
+            },
+          }),
+        })
+      );
+
+      expect(res.status).toBe(200);
+      const data = await res.json();
+      expect(data.ok).toBe(true);
+      expect(data.merged.preferences.displayName).toBe("Rina Analis");
+      expect(data.merged.preferences.theme).toBe("dark");
+      expect(mockState.cloudRows.users).toMatchObject({
+        id: "anon-user-uuid-9",
+        email: "anon-user-uuid-9@local.barcell",
+        display_name: "Rina Analis",
+        theme: "dark",
+        xp_total: 30,
+      });
+    } finally {
+      mockState.user = prevUser;
+    }
+  });
 });

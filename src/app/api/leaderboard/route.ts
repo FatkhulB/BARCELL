@@ -78,13 +78,16 @@ export async function GET(req: Request) {
 
     let currentUserId: string | null = null;
     let signedInEmail: string | null = null;
+    let isAnonymous = false;
     try {
       const { data: authData } = await supabase.auth.getUser();
       currentUserId = authData.user?.id ?? null;
       signedInEmail = authData.user?.email ?? null;
+      isAnonymous = Boolean((authData.user as { is_anonymous?: boolean } | null)?.is_anonymous);
     } catch {
       currentUserId = null;
       signedInEmail = null;
+      isAnonymous = false;
     }
 
     let query = supabase
@@ -151,6 +154,8 @@ export async function GET(req: Request) {
       currentUserEntry,
       totalPlayers: rankedAll.length,
       signedInEmail,
+      signedInUserId: currentUserId,
+      isAnonymous,
     });
   } catch (err) {
     return NextResponse.json(

@@ -39,6 +39,7 @@ export default function DashboardPage() {
     preferences,
     learnerProfile,
     setTierPickerOpen,
+    setAccountModalOpen,
     progress,
     drillItems,
     dojoRecords,
@@ -53,7 +54,7 @@ export default function DashboardPage() {
     totalCasesCount,
     completedSubchaptersCount,
     syncStatus,
-    cloudUserEmail,
+    cloudUserId,
     lastSyncMessage,
     triggerCloudSync,
   } = useBarcellStore();
@@ -145,7 +146,7 @@ export default function DashboardPage() {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <p className="text-xs font-bold tracking-wider text-[var(--color-primary)] uppercase">
-            Personal Bootcamp Hub · Opsi B
+            Bootcamp Hub · Simpan &amp; Update Progres Cloud
           </p>
           <h1 className="mt-0.5 text-2xl font-bold tracking-tight text-[var(--color-foreground)] sm:text-3xl">
             Halo, {preferences.displayName} — Siap Naik Level Hari Ini?
@@ -156,20 +157,26 @@ export default function DashboardPage() {
           <button
             type="button"
             disabled={syncStatus === "syncing"}
-            onClick={() => triggerCloudSync()}
+            onClick={() => {
+              if (cloudUserId) {
+                void triggerCloudSync();
+              } else {
+                setAccountModalOpen(true);
+              }
+            }}
             className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] px-3 py-2 text-xs font-semibold text-[var(--color-foreground)] hover:border-[var(--color-primary)] disabled:opacity-60"
           >
-            {cloudUserEmail ? (
+            {cloudUserId ? (
               <Cloud className="h-4 w-4 text-[var(--color-success)]" />
             ) : (
               <CloudOff className="h-4 w-4 text-[var(--color-muted-foreground)]" />
             )}
             <span>
               {syncStatus === "syncing"
-                ? "Menyinkronkan..."
-                : cloudUserEmail
-                  ? "Sinkron Cloud"
-                  : "Local Sandbox"}
+                ? "Mengupdate..."
+                : cloudUserId
+                  ? "Update Progres Cloud"
+                  : "Daftar / Masuk Cloud"}
             </span>
             <RefreshCw className="h-3.5 w-3.5 text-[var(--color-primary)]" />
           </button>
@@ -199,17 +206,18 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {!cloudUserEmail && xpTotal > 0 && (
+      {!cloudUserId && xpTotal > 0 && (
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--color-accent)]/40 bg-[var(--color-accent)]/10 px-3.5 py-2 text-xs">
           <span className="font-medium text-[var(--color-foreground)]">
-            Kamu sudah mengumpulkan <strong>{xpTotal} XP (Lv. {levelInfo.level})</strong> di Local Sandbox. Masuk sekali di Pengaturan supaya tersimpan permanen ke Supabase &amp; tampil di Leaderboard!
+            Kamu sudah mengumpulkan <strong>{xpTotal} XP (Lv. {levelInfo.level})</strong> di browser ini. Daftar atau masuk sekali agar progresmu tersimpan ke Supabase &amp; tampil di Leaderboard!
           </span>
-          <Link
-            href="/settings"
-            className="shrink-0 rounded-md bg-[var(--color-primary)] px-2.5 py-1 font-bold text-[var(--color-on-primary)]"
+          <button
+            type="button"
+            onClick={() => setAccountModalOpen(true)}
+            className="shrink-0 rounded-md bg-[var(--color-primary)] px-3 py-1.5 font-bold text-[var(--color-on-primary)]"
           >
-            Login Supabase
-          </Link>
+            Daftar / Masuk &amp; Simpan
+          </button>
         </div>
       )}
 

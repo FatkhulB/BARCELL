@@ -86,10 +86,12 @@ export function AppNavbar() {
     preferences,
     learnerProfile,
     setTierPickerOpen,
+    setAccountModalOpen,
     updatePreferences,
     streaks,
     syncStatus,
-    cloudUserEmail,
+    cloudUserId,
+    cloudUserLabel,
   } = useBarcellStore();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [practiceMenuOpen, setPracticeMenuOpen] = useState(false);
@@ -309,40 +311,46 @@ export function AppNavbar() {
             <span>{streaks.currentStreak}h</span>
           </Link>
 
-          {/* Sync Status Pill */}
-          <Link
-            href="/settings"
+          {/* Cloud Sync / Account Trigger (Opens Multi-User Save & Update Modal) */}
+          <button
+            type="button"
+            onClick={() => setAccountModalOpen(true)}
             className={cn(
-              "hidden h-8 w-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border text-xs font-medium transition-colors sm:inline-flex 2xl:w-auto 2xl:px-2.5",
-              cloudUserEmail && syncStatus === "synced"
-                ? "border-[var(--color-success)]/40 bg-[var(--color-success)]/10 text-[var(--color-success)]"
-                : cloudUserEmail && syncStatus === "syncing"
+              "hidden h-8 w-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border text-xs font-semibold transition-colors sm:inline-flex 2xl:w-auto 2xl:px-2.5",
+              cloudUserId && syncStatus === "synced"
+                ? "border-[var(--color-success)]/40 bg-[var(--color-success)]/10 text-[var(--color-success)] hover:bg-[var(--color-success)]/15"
+                : cloudUserId && syncStatus === "syncing"
                   ? "border-[var(--color-primary)]/40 bg-[var(--color-primary)]/10 text-[var(--color-primary)]"
-                  : cloudUserEmail && syncStatus === "error"
+                  : cloudUserId && syncStatus === "error"
                     ? "border-[var(--color-destructive)]/40 bg-[var(--color-destructive)]/10 text-[var(--color-destructive)]"
-                    : "border-[var(--color-border)] bg-[var(--color-muted)]/60 text-[var(--color-muted-foreground)] hover:text-[var(--color-foreground)]"
+                    : "border-[var(--color-border)] bg-[var(--color-muted)]/60 text-[var(--color-foreground)] hover:border-[var(--color-primary)] hover:text-[var(--color-primary)]"
             )}
+            aria-label={
+              cloudUserId
+                ? `Akun Cloud aktif (${cloudUserLabel}) — Klik untuk update progres`
+                : "Daftar atau Masuk untuk simpan & update progres ke Supabase"
+            }
             title={
-              cloudUserEmail
-                ? `Cloud Auto-Sync aktif (${cloudUserEmail})`
-                : "Local Sandbox (IndexedDB) — Klik untuk masuk Supabase Pribadi"
+              cloudUserId
+                ? `Cloud Auto-Sync aktif (${cloudUserLabel}) — Klik untuk kelola akun & update progres`
+                : "Local Sandbox — Klik untuk Daftar / Masuk agar progres tersimpan ke Supabase"
             }
           >
-            {cloudUserEmail && syncStatus !== "error" ? (
+            {cloudUserId && syncStatus !== "error" ? (
               <Cloud className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             ) : (
               <CloudOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             )}
             <span className="hidden 2xl:inline">
-              {cloudUserEmail
+              {cloudUserId
                 ? syncStatus === "syncing"
                   ? "Sync..."
                   : syncStatus === "error"
                     ? "Error"
                     : "Synced"
-                : "Offline"}
+                : "Masuk"}
             </span>
-          </Link>
+          </button>
 
           <span className="mx-0.5 hidden h-4 w-px bg-[var(--color-border)] sm:block" aria-hidden="true" />
 
@@ -413,23 +421,26 @@ export function AppNavbar() {
               <Flame className="h-3.5 w-3.5 text-[var(--color-accent)]" aria-hidden="true" />
               <span>Streak {streaks.currentStreak} hari</span>
             </span>
-            <Link
-              href="/settings"
-              onClick={() => setMobileOpen(false)}
+            <button
+              type="button"
+              onClick={() => {
+                setMobileOpen(false);
+                setAccountModalOpen(true);
+              }}
               className="inline-flex items-center gap-1 font-bold text-[var(--color-primary)]"
             >
-              {cloudUserEmail ? (
+              {cloudUserId ? (
                 <>
                   <Cloud className="h-3.5 w-3.5 text-[var(--color-success)]" aria-hidden="true" />
-                  <span>Cloud Aktif</span>
+                  <span>Cloud Aktif · Update</span>
                 </>
               ) : (
                 <>
                   <CloudOff className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Hubungkan Cloud</span>
+                  <span>Daftar / Masuk Cloud</span>
                 </>
               )}
-            </Link>
+            </button>
           </div>
 
           <div className="grid grid-cols-2 gap-2">

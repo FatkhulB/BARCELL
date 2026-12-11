@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import Link from "next/link";
 import {
   Award,
   Cloud,
@@ -16,6 +15,7 @@ import {
   Star,
   Target,
   Trophy,
+  UserCheck,
 } from "lucide-react";
 import { BariCompanionBanner } from "@/components/mascot/BariMascot";
 import { AnimatedCounter, ScrollReveal, SpotlightCard } from "@/components/motion/MotionPrimitives";
@@ -57,9 +57,10 @@ export function LeaderboardExperience() {
     totalStars,
     completedCasesCount,
     completedLabs,
-    cloudUserEmail,
+    cloudUserId,
     syncStatus,
     triggerCloudSync,
+    setAccountModalOpen,
   } = useBarcellStore();
 
   const [tierFilter, setTierFilter] = useState<SkillTierLevel | "all">("all");
@@ -97,10 +98,18 @@ export function LeaderboardExperience() {
     void loadLeaderboard();
   }, [loadLeaderboard]);
 
+  useEffect(() => {
+    const onRefresh = () => {
+      void loadLeaderboard();
+    };
+    window.addEventListener("barcell:leaderboard-refresh", onRefresh);
+    return () => window.removeEventListener("barcell:leaderboard-refresh", onRefresh);
+  }, [loadLeaderboard]);
+
   const localPreviewRow: RawLeaderboardEntry | null = useMemo(() => {
     if (!hydrated) return null;
     return {
-      displayName: preferences.displayName?.trim() || "Fatkhul Barri",
+      displayName: preferences.displayName?.trim() || "Pelajar Barcell",
       selectedTier: learnerProfile.selectedTier,
       xpTotal,
       level: levelInfo.level,
@@ -130,7 +139,7 @@ export function LeaderboardExperience() {
     const cloudRows: RawLeaderboardEntry[] = payload?.entries ?? [];
     const totalCloud = payload?.totalPlayers ?? cloudRows.length;
 
-    if (cloudUserEmail && payload?.currentUserEntry) {
+    if (cloudUserId && payload?.currentUserEntry) {
       return {
         displayEntries: payload.entries,
         activeUserEntry: payload.currentUserEntry,
@@ -139,7 +148,7 @@ export function LeaderboardExperience() {
     }
 
     const previewAllowed =
-      !cloudUserEmail &&
+      !cloudUserId &&
       localPreviewRow &&
       (tierFilter === "all" || localPreviewRow.selectedTier === tierFilter);
 
@@ -154,11 +163,11 @@ export function LeaderboardExperience() {
       activeUserEntry: merged.previewEntry,
       cloudCount: totalCloud,
     };
-  }, [cloudUserEmail, localPreviewRow, payload, sortBy, tierFilter]);
+  }, [cloudUserId, localPreviewRow, payload, sortBy, tierFilter]);
 
   const topThree = displayEntries.slice(0, 3);
 
-  const bariMood = !cloudUserEmail
+  const bariMood = !cloudUserId
     ? "waving"
     : activeUserEntry?.rank === 1
       ? "cheering"
@@ -167,11 +176,11 @@ export function LeaderboardExperience() {
         : "idle";
 
   const bariMessage = useMemo(() => {
-    if (!cloudUserEmail) {
-      return `Saat ini kamu berada di Mode Local Sandbox (Lv. ${levelInfo.level} · ${xpTotal} XP). Masuk sekali di /settings supaya progresmu tersimpan ke Supabase dan tampil resmi di Top Leaderboard!`;
+    if (!cloudUserId) {
+      return `Saat ini kamu berada di Mode Local Sandbox (Lv. ${levelInfo.level} · ${xpTotal} XP). Daftar atau masuk sekali saja supaya progresmu tersimpan ke Supabase, bisa diupdate kapan saja, dan tampil resmi di Top Leaderboard!`;
     }
     if (!activeUserEntry) {
-      return "Akun Supabase-mu sudah aktif! Klik Sinkronkan Sekarang untuk mencatat peringkat Level dan EXP ke Leaderboard.";
+      return "Akun Supabase-mu sudah aktif! Klik Update Progres & Rank untuk mencatat peringkat Level dan EXP ke Leaderboard.";
     }
     if (activeUserEntry.rank === 1) {
       return `Mantap! Kamu memuncaki Rank #1 (${activeUserEntry.levelTitle} · Lv. ${activeUserEntry.level}) dengan ${activeUserEntry.xpTotal} XP. Pertahankan streak dan taklukkan cabang kasus Tier 5!`;
@@ -182,7 +191,7 @@ export function LeaderboardExperience() {
       return `Kamu di Rank #${activeUserEntry.rank} (Lv. ${activeUserEntry.level}). Butuh +${xpGap} XP lagi untuk menyalip ${aboveEntry.displayName} di Rank #${aboveEntry.rank}!`;
     }
     return `Kamu di Rank #${activeUserEntry.rank} · ${activeUserEntry.levelTitle}. Kerjakan misi, cabang kasus, dan PowerLabs untuk naik level!`;
-  }, [activeUserEntry, cloudUserEmail, displayEntries, levelInfo.level, xpTotal]);
+  }, [activeUserEntry, cloudUserId, displayEntries, levelInfo.level, xpTotal]);
 
   return (
     <div className="mx-auto max-w-[1360px] px-4 py-6 sm:px-6 lg:px-8">
@@ -202,27 +211,40 @@ export function LeaderboardExperience() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {cloudUserEmail ? (
+          {cloudUserId ? (
+            <>
+              <button
+                type="button"
+                disabled={syncStatus === "syncing"}
+                onClick={async () => {
+                  await triggerCloudSync();
+                  await loadLeaderboard();
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3.5 py-2 text-xs font-bold text-[var(--color-on-primary)] shadow-xs hover:opacity-95 disabled:opacity-60"
+              >
+                <Cloud className="h-4 w-4" aria-hidden="true" />
+                <span>
+                  {syncStatus === "syncing" ? "Mengupdate..." : "Update Progres & Rank"}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setAccountModalOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] px-3 py-2 text-xs font-semibold text-[var(--color-foreground)] hover:border-[var(--color-primary)]"
+              >
+                <UserCheck className="h-3.5 w-3.5 text-[var(--color-primary)]" aria-hidden="true" />
+                <span>Profil &amp; Ganti Akun</span>
+              </button>
+            </>
+          ) : (
             <button
               type="button"
-              disabled={syncStatus === "syncing"}
-              onClick={async () => {
-                await triggerCloudSync();
-                await loadLeaderboard();
-              }}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3.5 py-2 text-xs font-bold text-[var(--color-on-primary)] shadow-xs hover:opacity-95 disabled:opacity-60"
-            >
-              <Cloud className="h-4 w-4" aria-hidden="true" />
-              <span>{syncStatus === "syncing" ? "Menyinkronkan..." : "Sinkronkan Rank Saya"}</span>
-            </button>
-          ) : (
-            <Link
-              href="/settings"
+              onClick={() => setAccountModalOpen(true)}
               className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3.5 py-2 text-xs font-bold text-[var(--color-on-primary)] shadow-xs hover:opacity-95"
             >
               <CloudOff className="h-4 w-4" aria-hidden="true" />
-              <span>Masuk Supabase untuk Simpan Rank</span>
-            </Link>
+              <span>Daftar / Masuk untuk Simpan Rank</span>
+            </button>
           )}
 
           <button
@@ -257,7 +279,7 @@ export function LeaderboardExperience() {
         <SpotlightCard className="rounded-2xl border border-[var(--color-primary)]/40 bg-[var(--color-card)] p-5 lg:col-span-5">
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--color-primary)]/12 px-2.5 py-0.5 text-[11px] font-bold text-[var(--color-primary)]">
-              {cloudUserEmail ? (
+              {cloudUserId ? (
                 <>
                   <ShieldCheck className="h-3.5 w-3.5" />
                   <span>Rank Resmi Supabase</span>

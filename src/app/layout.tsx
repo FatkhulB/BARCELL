@@ -6,6 +6,7 @@ import { AppNavbar } from "@/components/layout/AppNavbar";
 import { CommandPalette } from "@/components/layout/CommandPalette";
 import { LiveKeystrokeHud } from "@/components/layout/LiveKeystrokeHud";
 import { TierOnboardingModal } from "@/components/mascot/TierOnboardingModal";
+import { CloudAccountModal } from "@/components/auth/CloudAccountModal";
 
 const jakarta = Plus_Jakarta_Sans({
   subsets: ["latin"],
@@ -43,6 +44,7 @@ export default function RootLayout({
           <CommandPalette />
           <LiveKeystrokeHud />
           <TierOnboardingModal />
+          <CloudAccountModal />
         </Providers>
       </body>
     </html>
