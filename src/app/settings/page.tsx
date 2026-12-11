@@ -440,7 +440,8 @@ export default function SettingsPage() {
                 <p className="mt-1">
                   Masuk sekali saja dengan emailmu untuk mengaktifkan sinkronisasi otomatis ke Supabase.{" "}
                   <span className="font-medium text-[var(--color-foreground)]">
-                    Catatan: dengan email gratis bawaan Supabase, gunakan alamat email yang terdaftar di akun/org Supabase-mu (BARCELL).
+                    Sudah mendaftar atau baru mengklik tautan konfirmasi email? Pilih tab{" "}
+                    <strong>Email &amp; Password → Masuk</strong> untuk langsung terhubung ke Cloud Sync &amp; Leaderboard.
                   </span>
                 </p>
               </div>

@@ -409,7 +409,7 @@ export function LeaderboardExperience() {
                     <div className="tabular-cell font-bold">
                       Lv. {m.minLevel}+ · {m.title}
                     </div>
-                    <div className="truncate text-[10px] opacity-80">
+                    <div className="text-[10px] leading-snug opacity-80">
                       {m.minXp} XP · {m.badgeLabel}
                     </div>
                   </div>

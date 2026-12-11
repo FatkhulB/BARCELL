@@ -49,7 +49,7 @@ interface AnchorLayout {
   left: number;
   top: number;
   width: number;
-  bodyMaxHeight: number;
+  maxHeight: number;
   placement: AnchorPlacement;
   arrowOffset: number;
   visible: boolean;
@@ -82,7 +82,7 @@ export function TutorialCellPopup({
     left: 16,
     top: 48,
     width: 356,
-    bodyMaxHeight: 240,
+    maxHeight: 360,
     placement: "below",
     arrowOffset: 48,
     visible: false,
@@ -101,18 +101,41 @@ export function TutorialCellPopup({
     return computeShadowOverlayState(effectiveDraft, step.expectedLocalized);
   }, [draftValue, isOnTargetCell, step]);
 
-  // Smoothly scroll the target cell into view whenever the active tutorial step changes
+  // Only scroll container if target cell is genuinely outside safe sticky-header visible area
   useEffect(() => {
     if (!step || minimized || !isOnTargetSheet) return;
     const container = containerRef.current;
     if (!container) return;
     const targetEl = container.querySelector<HTMLElement>(`[data-cell-addr="${step.targetCell}"]`);
-    if (targetEl && typeof targetEl.scrollIntoView === "function") {
-      targetEl.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
+    if (!targetEl) return;
+
+    const cRect = container.getBoundingClientRect();
+    const tRect = targetEl.getBoundingClientRect();
+    const safeTop = cRect.top + 32;
+    const safeBottom = cRect.bottom - 10;
+    const safeLeft = cRect.left + 44;
+    const safeRight = cRect.right - 10;
+
+    let deltaTop = 0;
+    if (tRect.top < safeTop) {
+      deltaTop = tRect.top - safeTop - 8;
+    } else if (tRect.bottom > safeBottom) {
+      deltaTop = tRect.bottom - safeBottom + 12;
+    }
+
+    let deltaLeft = 0;
+    if (tRect.left < safeLeft) {
+      deltaLeft = tRect.left - safeLeft - 8;
+    } else if (tRect.right > safeRight) {
+      deltaLeft = tRect.right - safeRight + 12;
+    }
+
+    if ((deltaTop !== 0 || deltaLeft !== 0) && typeof container.scrollBy === "function") {
+      container.scrollBy({ top: deltaTop, left: deltaLeft, behavior: "smooth" });
     }
   }, [containerRef, isOnTargetSheet, minimized, step]);
 
-  // 4-way non-occluding viewport-relative anchoring (never covers target cell, never inflates scrollHeight)
+  // 4-way non-occluding viewport-relative anchoring (never covers target cell, never clips below viewport)
   useLayoutEffect(() => {
     if (!step || minimized || !isOnTargetSheet) return;
     const container = containerRef.current;
@@ -128,16 +151,15 @@ export function TutorialCellPopup({
       const headerSafeTop = 34; // sticky column headers
       const rowSafeLeft = 46; // sticky row numbers
       const gap = 12;
-      const chromeHeight = steps.length > 1 ? 184 : 148; // header + pinned CTA + optional stepper footer
 
       const targetEl = container.querySelector<HTMLElement>(`[data-cell-addr="${step.targetCell}"]`);
       if (!targetEl) {
-        const fallbackW = Math.min(364, Math.max(260, viewW - pad * 2));
+        const fallbackW = Math.min(356, Math.max(260, viewW - pad * 2));
         setLayout({
           left: Math.max(pad, viewW - fallbackW - pad),
           top: headerSafeTop + 6,
           width: fallbackW,
-          bodyMaxHeight: Math.max(120, viewH - headerSafeTop - chromeHeight - 24),
+          maxHeight: Math.max(160, viewH - headerSafeTop - pad * 2),
           placement: "below",
           arrowOffset: 40,
           visible: true,
@@ -153,8 +175,8 @@ export function TutorialCellPopup({
       const cellCenterX = cellLeft + tRect.width / 2;
       const cellCenterY = cellTop + tRect.height / 2;
 
-      const popupW = Math.min(368, Math.max(256, viewW - pad * 2));
-      const measuredH = popupRef.current?.offsetHeight ?? (detailsExpanded ? 320 : 196);
+      const popupW = Math.min(360, Math.max(260, viewW - pad * 2));
+      const measuredH = popupRef.current?.scrollHeight ?? (detailsExpanded ? 340 : 210);
 
       const spaceBelow = viewH - pad - (cellBottom + gap);
       const spaceAbove = cellTop - gap - headerSafeTop;
@@ -162,17 +184,21 @@ export function TutorialCellPopup({
       const spaceLeft = cellLeft - gap - rowSafeLeft;
 
       let placement: AnchorPlacement = "below";
-      // Pick the placement with cleanest non-overlapping room:
-      // 1. Prefer right-side dock on wide desktop grids when below space is tighter than side height
-      if (spaceRight >= 304 && viewH >= 320 && spaceBelow < Math.min(measuredH, 280)) {
+      // Prefer docking to empty right columns when right-side height gives better clearance OR FormulaBar dropdown is open
+      const preferRightDock =
+        spaceRight >= 288 &&
+        viewH >= 280 &&
+        (spaceBelow < measuredH + 14 || (isEditing && cellTop < 260) || cellRight < viewW * 0.62);
+
+      if (preferRightDock) {
         placement = "right";
-      } else if (spaceBelow >= 210 || (spaceBelow >= spaceAbove && spaceBelow >= 150)) {
+      } else if (spaceBelow >= Math.min(measuredH, 230) || (spaceBelow >= spaceAbove && spaceBelow >= 170)) {
         placement = "below";
-      } else if (spaceRight >= 290 && viewH >= 300) {
+      } else if (spaceRight >= 280 && viewH >= 260) {
         placement = "right";
       } else if (spaceAbove >= 190) {
         placement = "above";
-      } else if (spaceLeft >= 290 && viewH >= 300) {
+      } else if (spaceLeft >= 280 && viewH >= 260) {
         placement = "left";
       } else {
         placement = spaceBelow >= spaceAbove ? "below" : "above";
@@ -185,25 +211,25 @@ export function TutorialCellPopup({
       let arrowOffset = 36;
 
       if (placement === "right") {
-        finalW = Math.min(368, Math.max(268, spaceRight));
-        left = Math.min(viewW - finalW - pad, cellRight + gap);
+        finalW = Math.min(360, Math.max(264, spaceRight));
+        left = Math.max(rowSafeLeft, Math.min(viewW - finalW - pad, cellRight + gap));
         maxAllowedH = Math.max(180, viewH - headerSafeTop - pad);
         const effH = Math.min(measuredH, maxAllowedH);
-        const rawTop = cellCenterY - Math.min(effH * 0.25, 72);
+        const rawTop = cellCenterY - Math.min(effH * 0.25, 76);
         top = Math.max(headerSafeTop, Math.min(rawTop, Math.max(headerSafeTop, viewH - pad - effH)));
         arrowOffset = Math.max(22, Math.min(effH - 26, cellCenterY - top));
       } else if (placement === "left") {
-        finalW = Math.min(368, Math.max(268, spaceLeft));
+        finalW = Math.min(360, Math.max(264, spaceLeft));
         left = Math.max(rowSafeLeft, cellLeft - gap - finalW);
         maxAllowedH = Math.max(180, viewH - headerSafeTop - pad);
         const effH = Math.min(measuredH, maxAllowedH);
-        const rawTop = cellCenterY - Math.min(effH * 0.25, 72);
+        const rawTop = cellCenterY - Math.min(effH * 0.25, 76);
         top = Math.max(headerSafeTop, Math.min(rawTop, Math.max(headerSafeTop, viewH - pad - effH)));
         arrowOffset = Math.max(22, Math.min(effH - 26, cellCenterY - top));
       } else if (placement === "below") {
         const rawLeft = cellCenterX - finalW * 0.28;
         left = Math.max(pad, Math.min(rawLeft, Math.max(pad, viewW - pad - finalW)));
-        top = Math.min(viewH - pad - 140, Math.max(headerSafeTop, cellBottom + gap));
+        top = Math.max(headerSafeTop, cellBottom + gap);
         maxAllowedH = Math.max(150, viewH - pad - top);
         arrowOffset = Math.max(20, Math.min(finalW - 24, cellCenterX - left));
       } else {
@@ -216,13 +242,11 @@ export function TutorialCellPopup({
         arrowOffset = Math.max(20, Math.min(finalW - 24, cellCenterX - left));
       }
 
-      const bodyMaxHeight = Math.max(96, Math.min(360, maxAllowedH - chromeHeight));
-
       setLayout({
         left: Math.round(left),
         top: Math.round(top),
         width: Math.round(finalW),
-        bodyMaxHeight: Math.round(bodyMaxHeight),
+        maxHeight: Math.round(maxAllowedH),
         placement,
         arrowOffset: Math.round(arrowOffset),
         visible: true,
@@ -242,7 +266,7 @@ export function TutorialCellPopup({
       container.removeEventListener("scroll", computePos);
       window.removeEventListener("resize", computePos);
     };
-  }, [containerRef, detailsExpanded, isOnTargetSheet, minimized, revision, step, steps.length]);
+  }, [containerRef, detailsExpanded, isEditing, isOnTargetSheet, minimized, revision, step, steps.length]);
 
   if (!step) return null;
 
@@ -329,11 +353,12 @@ export function TutorialCellPopup({
         left: `${layout.left}px`,
         top: `${layout.top}px`,
         width: `${layout.width}px`,
+        maxHeight: `${layout.maxHeight}px`,
         opacity: layout.visible ? 1 : 0,
       }}
       role="region"
       aria-label={`Panduan Tutorial Bari untuk sel ${step.targetCell}`}
-      className="pointer-events-auto absolute z-30 rounded-2xl border-2 border-[var(--color-primary)] bg-[var(--color-card)] shadow-2xl transition-[left,top,opacity] duration-150 ease-out"
+      className="pointer-events-auto absolute z-30 hidden flex-col rounded-2xl border-2 border-[var(--color-primary)] bg-[var(--color-card)] shadow-2xl transition-[left,top,opacity] duration-150 ease-out md:flex"
     >
       {/* 4-Way Directional Caret Pointing Directly to the Target Cell */}
       {layout.placement === "below" && (
@@ -406,21 +431,18 @@ export function TutorialCellPopup({
         </button>
       </motion.div>
 
-      {/* Scrollable Body (strictly bounded to visible grid space so popup never clips or hides actions) */}
-      <div
-        style={{ maxHeight: `${layout.bodyMaxHeight}px` }}
-        className="space-y-2.5 overflow-y-auto px-3.5 py-2.5"
-      >
+      {/* Scrollable Body (strictly bounded by flex-1 min-h-0 inside maxHeight so footer/CTA NEVER clip!) */}
+      <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto px-3.5 py-2.5">
         {/* Shadow Formula Live Tracker (for type_formula steps) */}
         {step.kind === "type_formula" && shadowState && (
           <div className="rounded-xl border border-[var(--color-primary)]/35 bg-[var(--color-background)] p-2.5">
             <div className="flex items-center justify-between gap-2 text-[10px] font-bold uppercase">
-              <span className="text-[var(--color-primary)]">
-                Bayangan Rumus (Ketik di {step.targetCell})
+              <span className="whitespace-nowrap text-[var(--color-primary)]">
+                Bayangan · {step.targetCell}
               </span>
               <span
                 className={cn(
-                  "tabular-cell",
+                  "tabular-cell whitespace-nowrap",
                   shadowState.status === "complete"
                     ? "text-[var(--color-success)]"
                     : shadowState.status === "diverged"
@@ -429,11 +451,11 @@ export function TutorialCellPopup({
                 )}
               >
                 {shadowState.status === "complete"
-                  ? "Cocok 100% · Tekan Enter!"
+                  ? "100% Cocok · Enter!"
                   : shadowState.status === "matching"
-                    ? `Cocok ${shadowState.progressPct}% · lanjutkan...`
+                    ? `${shadowState.progressPct}% cocok`
                     : shadowState.status === "diverged"
-                      ? "Cek huruf bayangan"
+                      ? "Cek bayangan"
                       : "Siap diketik"}
               </span>
             </div>
@@ -747,6 +769,138 @@ export function TutorialCellPopup({
             <span>Berikutnya</span>
             <ChevronRight className="h-3.5 w-3.5" />
           </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Compact docked Tutorial strip rendered outside the Grid on mobile (< 768px)
+ * so floating popups never cover spreadsheet cells on small screens.
+ */
+export function TutorialMobileStrip({
+  steps,
+  currentStepIdx,
+  isEditing,
+  draftValue,
+  onSelectStep,
+  onStartTypingTarget,
+  onApplyAutofill,
+  onClearTargetCell,
+  onRunGrader,
+}: Pick<
+  TutorialCellPopupProps,
+  | "steps"
+  | "currentStepIdx"
+  | "isEditing"
+  | "draftValue"
+  | "onSelectStep"
+  | "onStartTypingTarget"
+  | "onApplyAutofill"
+  | "onClearTargetCell"
+  | "onRunGrader"
+>) {
+  const [expanded, setExpanded] = useState(false);
+  const safeIdx = Math.max(0, Math.min(currentStepIdx, Math.max(0, steps.length - 1)));
+  const step = steps[safeIdx];
+  if (!step) return null;
+
+  const allDone = steps.every((s) => s.isCompleted);
+  const autofillDest = step.autofillRange?.split(":")[1] ?? step.targetCell;
+
+  return (
+    <div className="shrink-0 border-b border-[var(--color-primary)]/30 bg-[var(--color-primary)]/8 px-2.5 py-2 md:hidden">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <div className="shrink-0">
+            <BariMascot mood={allDone ? "celebrating" : isEditing ? "thinking" : "waving"} size="sm" />
+          </div>
+          <div className="min-w-0">
+            <div className="tabular-cell flex items-center gap-1.5 text-[10px] font-bold text-[var(--color-primary)] uppercase">
+              <span>Bari {step.stepNumber}/{step.totalSteps}</span>
+              <span>· {step.sheetName}!{step.targetCell}</span>
+            </div>
+            {step.kind === "type_formula" && (
+              <div className="tabular-cell truncate text-[11px] font-semibold italic text-[var(--color-foreground)]">
+                {draftValue ? draftValue : step.expectedLocalized}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1">
+          {allDone ? (
+            <button
+              type="button"
+              onClick={onRunGrader}
+              className="rounded-lg bg-[var(--color-success)] px-2.5 py-1.5 text-[11px] font-bold text-[var(--color-on-success)]"
+            >
+              Periksa
+            </button>
+          ) : step.kind === "autofill" ? (
+            <button
+              type="button"
+              onClick={() => onApplyAutofill(step.targetCell, autofillDest)}
+              className="rounded-lg bg-[var(--color-accent)] px-2.5 py-1.5 text-[11px] font-bold text-[var(--color-on-accent)]"
+            >
+              Autofill
+            </button>
+          ) : step.kind === "clear_cell" ? (
+            <button
+              type="button"
+              onClick={() => onClearTargetCell(step.sheetName, step.targetCell)}
+              className="rounded-lg bg-[var(--color-destructive)] px-2.5 py-1.5 text-[11px] font-bold text-[var(--color-on-destructive)]"
+            >
+              Hapus
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onStartTypingTarget(step.sheetName, step.targetCell)}
+              className="rounded-lg bg-[var(--color-primary)] px-2.5 py-1.5 text-[11px] font-bold text-[var(--color-on-primary)]"
+            >
+              {isEditing ? "Mengetik..." : "Ketik"}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            aria-label={expanded ? "Ringkas panduan Bari" : "Lihat alasan operasi"}
+            className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] text-[var(--color-muted-foreground)]"
+          >
+            {expanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+          </button>
+        </div>
+      </div>
+
+      {expanded && (
+        <div className="mt-2 space-y-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] p-2.5 text-[11px]">
+          <p className="font-bold text-[var(--color-foreground)]">{step.actionHeadlineId}</p>
+          <p className="leading-relaxed text-[var(--color-muted-foreground)]">{step.whyOperationId}</p>
+          <code className="tabular-cell block rounded bg-[var(--color-background)] px-2 py-1 font-semibold text-[var(--color-primary)]">
+            {step.mathEquationDisplay}
+          </code>
+          {steps.length > 1 && (
+            <div className="flex items-center justify-between pt-1">
+              <button
+                type="button"
+                disabled={safeIdx === 0}
+                onClick={() => onSelectStep(Math.max(0, safeIdx - 1))}
+                className="font-semibold disabled:opacity-40"
+              >
+                ← Sebelumnya
+              </button>
+              <button
+                type="button"
+                disabled={safeIdx >= steps.length - 1}
+                onClick={() => onSelectStep(Math.min(steps.length - 1, safeIdx + 1))}
+                className="font-semibold text-[var(--color-primary)] disabled:opacity-40"
+              >
+                Berikutnya →
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

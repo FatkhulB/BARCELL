@@ -133,10 +133,10 @@ export function HeroMiniChallenge({
 
       {/* Live Formula Input */}
       <div className="flex flex-wrap items-center gap-2 border-b border-[var(--color-border)] bg-[var(--color-background)] px-3 py-2">
-        <span className="tabular-cell rounded border border-[var(--color-input-border)] bg-[var(--color-sheet-surface)] px-2 py-1 text-xs font-bold text-[var(--color-primary)]">
+        <span className="tabular-cell shrink-0 rounded border border-[var(--color-input-border)] bg-[var(--color-sheet-surface)] px-2 py-1 text-xs font-bold text-[var(--color-primary)]">
           D2
         </span>
-        <div className="flex flex-1 items-center rounded-md border border-[var(--color-input-border)] bg-[var(--color-sheet-surface)] px-2.5 focus-within:border-[var(--color-primary)] focus-within:ring-2 focus-within:ring-[var(--color-ring)]/25">
+        <div className="flex min-w-[160px] flex-1 items-center rounded-md border border-[var(--color-input-border)] bg-[var(--color-sheet-surface)] px-2.5 focus-within:border-[var(--color-primary)] focus-within:ring-2 focus-within:ring-[var(--color-ring)]/25">
           <span className="tabular-cell mr-2 text-xs font-bold italic text-[var(--color-primary)]">
             fx
           </span>
@@ -145,8 +145,8 @@ export function HeroMiniChallenge({
             aria-label="Ketik rumus Excel di sel D2"
             value={formulaInput}
             onChange={(e) => handleApply(e.target.value)}
-            placeholder="Ketik =B2*C2 untuk menghitung Total Kopi Susu..."
-            className="tabular-cell h-9 w-full bg-transparent text-sm font-medium text-[var(--color-foreground)] placeholder:font-sans placeholder:text-xs placeholder:text-[var(--color-muted-foreground)] focus:outline-none"
+            placeholder="Ketik =B2*C2 lalu Enter..."
+            className="tabular-cell h-9 w-full min-w-0 bg-transparent text-sm font-medium text-[var(--color-foreground)] placeholder:font-sans placeholder:text-xs placeholder:text-[var(--color-muted-foreground)] focus:outline-none"
           />
         </div>
         <button
@@ -201,7 +201,7 @@ export function HeroMiniChallenge({
                           : undefined
                       }
                       className={cn(
-                        "relative border border-[var(--color-gridline)] px-2.5 py-2",
+                        "relative border border-[var(--color-gridline)] px-2.5 py-2.5",
                         cell?.header && "bg-[var(--color-header-surface)] font-semibold",
                         cell?.bold && "font-semibold",
                         (col === "B" || col === "C" || col === "D") && "text-right",
@@ -212,7 +212,7 @@ export function HeroMiniChallenge({
                       {slot && (
                         <span
                           style={{ backgroundColor: `var(--color-ref-${slot})` }}
-                          className="absolute -top-2 -left-1 z-30 rounded px-1 text-[9px] font-bold text-white"
+                          className="pointer-events-none absolute top-0.5 left-0.5 z-10 rounded px-1 text-[8px] leading-tight font-bold text-white"
                         >
                           [{slot}]
                         </span>

@@ -189,11 +189,11 @@ export function SpreadsheetGrid({
         )}
       >
       <table className="w-max min-w-full border-collapse">
-        <thead>
+        <thead className="sticky top-0 z-20 bg-[var(--color-header-surface)]">
           <tr role="row">
             <th
               role="columnheader"
-              className="tabular-cell sticky top-0 left-0 z-20 h-7 w-10 border border-[var(--color-gridline)] bg-[var(--color-header-surface)] text-center text-[11px] font-semibold text-[var(--color-muted-foreground)]"
+              className="tabular-cell sticky top-0 left-0 z-30 h-7 w-10 border border-[var(--color-gridline)] bg-[var(--color-header-surface)] text-center text-[11px] font-semibold text-[var(--color-muted-foreground)]"
             >
               #
             </th>
@@ -206,16 +206,22 @@ export function SpreadsheetGrid({
                   role="columnheader"
                   aria-colindex={c + 1}
                   className={cn(
-                    "tabular-cell sticky top-0 z-10 h-7 min-w-[104px] border border-[var(--color-gridline)] bg-[var(--color-header-surface)] px-2 text-center text-[11px] font-semibold",
+                    "tabular-cell sticky top-0 z-20 h-7 min-w-[104px] border border-[var(--color-gridline)] bg-[var(--color-header-surface)] px-2 text-center text-[11px] font-semibold",
                     compact && "min-w-[84px]",
                     colTutorial
-                      ? "bg-[var(--color-primary)]/22 font-bold text-[var(--color-primary)]"
+                      ? "shadow-[inset_0_-2px_0_var(--color-primary)] font-bold text-[var(--color-primary)]"
                       : colSelected
-                        ? "bg-[var(--color-primary)]/15 text-[var(--color-primary)]"
+                        ? "shadow-[inset_0_-2px_0_var(--color-primary)] font-bold text-[var(--color-primary)]"
                         : "text-[var(--color-muted-foreground)]"
                   )}
                 >
-                  {colIndexToLabel(c)}
+                  {colTutorial && (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 z-0 bg-[var(--color-primary)]/14"
+                    />
+                  )}
+                  <span className="relative z-10">{colIndexToLabel(c)}</span>
                 </th>
               );
             })}
@@ -230,15 +236,19 @@ export function SpreadsheetGrid({
                 <th
                   role="rowheader"
                   className={cn(
-                    "tabular-cell sticky left-0 z-10 h-8 w-10 border border-[var(--color-gridline)] bg-[var(--color-header-surface)] text-center text-[11px] font-semibold",
-                    rowTutorial
-                      ? "bg-[var(--color-primary)]/22 font-bold text-[var(--color-primary)]"
-                      : rowSelected
-                        ? "bg-[var(--color-primary)]/15 text-[var(--color-primary)]"
-                        : "text-[var(--color-muted-foreground)]"
+                    "tabular-cell sticky left-0 z-20 h-9 w-10 border border-[var(--color-gridline)] bg-[var(--color-header-surface)] text-center text-[11px] font-semibold",
+                    rowTutorial || rowSelected
+                      ? "shadow-[inset_-2px_0_0_var(--color-primary)] font-bold text-[var(--color-primary)]"
+                      : "text-[var(--color-muted-foreground)]"
                   )}
                 >
-                  {r + 1}
+                  {rowTutorial && (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 z-0 bg-[var(--color-primary)]/14"
+                    />
+                  )}
+                  <span className="relative z-10">{r + 1}</span>
                 </th>
                 {Array.from({ length: sheet.cols }, (_, c) => {
                   const addr = formatCellAddress(c, r);
@@ -315,7 +325,7 @@ export function SpreadsheetGrid({
                           : undefined
                       }
                       className={cn(
-                        "tabular-cell relative h-8 max-w-[200px] border border-[var(--color-gridline)] px-2 text-[13px] leading-tight whitespace-nowrap",
+                        "tabular-cell relative h-9 max-w-[200px] border border-[var(--color-gridline)] px-2 text-[13px] leading-tight whitespace-nowrap",
                         cell?.header && "bg-[var(--color-header-surface)] font-semibold",
                         cell?.bold && "font-semibold",
                         cell?.align === "right" && "text-right",
@@ -336,32 +346,32 @@ export function SpreadsheetGrid({
                           "bg-[var(--color-accent)]/[0.11] outline-1 outline-dashed -outline-offset-1 outline-[var(--color-accent)]",
                         isTutorialTarget &&
                           tutorialGuide?.kind === "clear_cell" &&
-                          "z-10 bg-[var(--color-destructive)]/14 ring-2 ring-inset ring-[var(--color-destructive)]",
+                          "z-[5] bg-[var(--color-destructive)]/14 ring-2 ring-inset ring-[var(--color-destructive)]",
                         isTutorialTarget &&
                           tutorialGuide?.kind !== "clear_cell" &&
                           !isActive &&
-                          "z-10 bg-[var(--color-primary)]/14 ring-2 ring-inset ring-[var(--color-primary)]",
+                          "z-[5] bg-[var(--color-primary)]/14 ring-2 ring-inset ring-[var(--color-primary)]",
                         isActive &&
-                          "z-10 bg-[var(--color-selection-fill)] ring-2 ring-inset ring-[var(--color-selection-ring)]"
+                          "z-[5] bg-[var(--color-selection-fill)] ring-2 ring-inset ring-[var(--color-selection-ring)]"
                       )}
                     >
-                      {/* Colorblind-safe Reference Slot Badge [1..6] */}
+                      {/* Colorblind-safe Reference Slot Badge [1..6] inside cell top-left */}
                       {refMeta?.isTopLeft && (
                         <span
                           aria-hidden="true"
                           style={{ backgroundColor: REF_BORDER_COLORS[refMeta.slot] }}
-                          className="pointer-events-none absolute -top-2 -left-1 z-30 rounded px-1 text-[9px] leading-tight font-bold text-white shadow-xs"
+                          className="pointer-events-none absolute top-[2px] left-[2px] z-[8] rounded px-1 py-[1px] text-[8px] leading-none font-bold text-white shadow-xs"
                         >
                           [{refMeta.slot}]
                         </span>
                       )}
 
-                      {/* Tutorial Target Pill Indicator on exact target cell */}
-                      {isTutorialTarget && !refMeta?.isTopLeft && (
+                      {/* Tutorial Target Pill Indicator strictly inside cell bounds (hidden once target is filled cleanly) */}
+                      {isTutorialTarget && (isEmptyUnspilled || tutorialGuide?.kind === "autofill") && (
                         <span
                           aria-hidden="true"
                           className={cn(
-                            "pointer-events-none absolute -top-2.5 right-0.5 z-30 rounded px-1 text-[9px] leading-tight font-bold shadow-xs",
+                            "pointer-events-none absolute top-[2px] right-[2px] z-[8] rounded px-1 py-[1px] text-[8px] leading-none font-bold shadow-xs",
                             tutorialGuide?.kind === "clear_cell"
                               ? "bg-[var(--color-destructive)] text-[var(--color-on-destructive)]"
                               : "bg-[var(--color-primary)] text-[var(--color-on-primary)]"
@@ -425,7 +435,7 @@ export function SpreadsheetGrid({
                             e.stopPropagation();
                             onDoubleClickFillHandle(addr);
                           }}
-                          className="absolute -right-1 -bottom-1 z-30 h-2.5 w-2.5 cursor-crosshair border border-white bg-[var(--color-selection-ring)]"
+                          className="absolute -right-1 -bottom-1 z-[9] h-2.5 w-2.5 cursor-crosshair border border-white bg-[var(--color-selection-ring)]"
                         />
                       )}
                     </td>

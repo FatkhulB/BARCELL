@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useTheme } from "next-themes";
 import {
   BookOpen,
+  ChevronDown,
   Cloud,
   CloudOff,
   Compass,
@@ -18,6 +19,7 @@ import {
   Moon,
   Search,
   Settings,
+  ShieldCheck,
   Stethoscope,
   Sun,
   Trophy,
@@ -29,6 +31,22 @@ import {
 import { useBarcellStore } from "@/lib/storage/store";
 import { ScrollProgressBar } from "@/components/motion/MotionPrimitives";
 import { cn } from "@/lib/utils";
+
+const PRIMARY_LINKS = [
+  { href: "/dashboard", label: "Hub", icon: LayoutDashboard },
+  { href: "/tracks", label: "Roadmap", icon: Compass },
+  { href: "/leaderboard", label: "Leaderboard", icon: Trophy },
+  { href: "/playbook", label: "Playbook", icon: BookOpen },
+];
+
+const LAB_AND_PRACTICE_LINKS = [
+  { href: "/labs", label: "PowerLabs", desc: "Pivot, Power Query & VBA", icon: FlaskConical },
+  { href: "/dojo", label: "Shortcut Dojo", desc: "Arcade refleks keyboard", icon: Keyboard },
+  { href: "/clinic", label: "Broken Clinic", desc: "Forensik bug sheet rusak", icon: Stethoscope },
+  { href: "/drill", label: "Daily Drill", desc: "Spaced repetition 2 menit", icon: Zap },
+  { href: "/capstone", label: "Capstone .xlsx", desc: "Ekspor workbook sungguhan", icon: FlaskConical },
+  { href: "/exam", label: "Mock Exam", desc: "Ujian kesiapan acak", icon: ShieldCheck },
+];
 
 const NAV_LINKS = [
   { href: "/dashboard", label: "Hub", icon: LayoutDashboard },
@@ -74,6 +92,35 @@ export function AppNavbar() {
     cloudUserEmail,
   } = useBarcellStore();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [practiceMenuOpen, setPracticeMenuOpen] = useState(false);
+  const practiceMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setMobileOpen(false);
+    setPracticeMenuOpen(false);
+  }, [pathname]);
+
+  useEffect(() => {
+    if (!practiceMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (practiceMenuRef.current && !practiceMenuRef.current.contains(e.target as Node)) {
+        setPracticeMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPracticeMenuOpen(false);
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [practiceMenuOpen]);
+
+  const practiceGroupActive = LAB_AND_PRACTICE_LINKS.some(
+    (item) => pathname === item.href || pathname?.startsWith(`${item.href}/`)
+  );
 
   const openPalette = () => {
     window.dispatchEvent(new CustomEvent("barcell:open-palette"));
@@ -87,9 +134,9 @@ export function AppNavbar() {
 
   return (
     <header className="sticky top-0 z-40 h-14 border-b border-[var(--color-border)] bg-[var(--color-card)]/95 backdrop-blur-sm">
-      <div className="mx-auto flex h-full max-w-[1440px] items-center justify-between gap-2 px-3 sm:px-5">
+      <div className="mx-auto flex h-full max-w-[1440px] items-center justify-between gap-3 px-3 sm:px-5">
         {/* Brand + Primary Nav */}
-        <div className="flex min-w-0 items-center gap-2 xl:gap-3">
+        <div className="flex min-w-0 flex-1 items-center gap-2 xl:gap-3">
           <Link
             href="/"
             className="flex shrink-0 items-center gap-2 rounded-lg px-1 py-1 font-bold tracking-tight text-[var(--color-foreground)] transition-opacity hover:opacity-90"
@@ -100,7 +147,97 @@ export function AppNavbar() {
             </span>
           </Link>
 
-          <nav aria-label="Navigasi Bootcamp Utama" className="hidden items-center gap-0.5 lg:flex">
+          {/* Medium Laptop Nav (1024px–1279px): 4 core links + Practice/Lab menu -> guaranteed zero overlap */}
+          <nav
+            aria-label="Navigasi Bootcamp Utama"
+            className="hidden items-center gap-0.5 lg:flex xl:hidden"
+          >
+            {PRIMARY_LINKS.map((item) => {
+              const Icon = item.icon;
+              const active =
+                pathname === item.href ||
+                (item.href !== "/" && pathname?.startsWith(`${item.href}/`));
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className={cn(
+                    "inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-1.5 py-1.5 text-[13px] font-medium transition-colors",
+                    active
+                      ? "bg-[var(--color-primary)] text-[var(--color-on-primary)]"
+                      : "text-[var(--color-muted-foreground)] hover:bg-[var(--color-muted)] hover:text-[var(--color-foreground)]"
+                  )}
+                >
+                  <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{item.label}</span>
+                </Link>
+              );
+            })}
+
+            <div ref={practiceMenuRef} className="relative shrink-0">
+              <button
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded={practiceMenuOpen}
+                onClick={() => setPracticeMenuOpen((v) => !v)}
+                className={cn(
+                  "inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-1.5 py-1.5 text-[13px] font-medium transition-colors",
+                  practiceGroupActive
+                    ? "bg-[var(--color-primary)] text-[var(--color-on-primary)]"
+                    : "text-[var(--color-muted-foreground)] hover:bg-[var(--color-muted)] hover:text-[var(--color-foreground)]"
+                )}
+              >
+                <FlaskConical className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Lab</span>
+                <ChevronDown
+                  className={cn(
+                    "h-3.5 w-3.5 transition-transform",
+                    practiceMenuOpen && "rotate-180"
+                  )}
+                  aria-hidden="true"
+                />
+              </button>
+
+              {practiceMenuOpen && (
+                <div
+                  role="menu"
+                  aria-label="Menu Lab dan Latihan Barcell"
+                  className="absolute top-full left-0 z-50 mt-1.5 w-64 rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-1.5 shadow-xl"
+                >
+                  {LAB_AND_PRACTICE_LINKS.map((item) => {
+                    const Icon = item.icon;
+                    const active =
+                      pathname === item.href || pathname?.startsWith(`${item.href}/`);
+                    return (
+                      <Link
+                        key={item.href}
+                        role="menuitem"
+                        href={item.href}
+                        onClick={() => setPracticeMenuOpen(false)}
+                        className={cn(
+                          "flex items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors",
+                          active
+                            ? "bg-[var(--color-primary)]/12 text-[var(--color-primary)]"
+                            : "text-[var(--color-foreground)] hover:bg-[var(--color-muted)]"
+                        )}
+                      >
+                        <Icon className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold">{item.label}</div>
+                          <div className="text-[11px] text-[var(--color-muted-foreground)]">
+                            {item.desc}
+                          </div>
+                        </div>
+                      </Link>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </nav>
+
+          {/* Wide Desktop Nav (>= 1280px): All 8 bootcamp destinations inline */}
+          <nav aria-label="Navigasi Bootcamp Utama" className="hidden items-center gap-0.5 xl:flex">
             {NAV_LINKS.map((item) => {
               const Icon = item.icon;
               const active =
@@ -111,7 +248,7 @@ export function AppNavbar() {
                   key={item.href}
                   href={item.href}
                   className={cn(
-                    "inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-1.5 py-1.5 text-[13px] font-medium transition-colors 2xl:gap-1.5 2xl:px-2.5 2xl:text-sm",
+                    "inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1.5 text-[13px] font-medium transition-colors 2xl:gap-1.5 2xl:px-2.5 2xl:text-sm",
                     active
                       ? "bg-[var(--color-primary)] text-[var(--color-on-primary)]"
                       : "text-[var(--color-muted-foreground)] hover:bg-[var(--color-muted)] hover:text-[var(--color-foreground)]"
@@ -261,9 +398,35 @@ export function AppNavbar() {
         </div>
       </div>
 
+      {!isStudioViewport && <ScrollProgressBar />}
+
       {/* Mobile Dropdown Navigation */}
       {mobileOpen && (
-        <div className="border-b border-[var(--color-border)] bg-[var(--color-card)] px-4 py-3 shadow-lg lg:hidden">
+        <div className="absolute top-14 right-0 left-0 z-50 max-h-[calc(100dvh-3.5rem)] overflow-y-auto border-b border-[var(--color-border)] bg-[var(--color-card)] px-4 py-3 shadow-xl lg:hidden">
+          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-background)] px-3 py-2 text-xs sm:hidden">
+            <span className="tabular-cell inline-flex items-center gap-1 font-semibold text-[var(--color-foreground)]">
+              <Flame className="h-3.5 w-3.5 text-[var(--color-accent)]" aria-hidden="true" />
+              <span>Streak {streaks.currentStreak} hari</span>
+            </span>
+            <Link
+              href="/settings"
+              onClick={() => setMobileOpen(false)}
+              className="inline-flex items-center gap-1 font-bold text-[var(--color-primary)]"
+            >
+              {cloudUserEmail ? (
+                <>
+                  <Cloud className="h-3.5 w-3.5 text-[var(--color-success)]" aria-hidden="true" />
+                  <span>Cloud Aktif</span>
+                </>
+              ) : (
+                <>
+                  <CloudOff className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Hubungkan Cloud</span>
+                </>
+              )}
+            </Link>
+          </div>
+
           <div className="grid grid-cols-2 gap-2">
             {NAV_LINKS.map((item) => {
               const Icon = item.icon;
@@ -304,7 +467,6 @@ export function AppNavbar() {
           </div>
         </div>
       )}
-      {!isStudioViewport && <ScrollProgressBar />}
     </header>
   );
 }

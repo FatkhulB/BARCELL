@@ -124,7 +124,7 @@ export function FormulaBar({
     if (prefix.length < 1) return [];
     // Don't suggest if token looks like a cell reference like A1 or B12
     if (/^[A-Z]{1,2}[0-9]+$/.test(prefix)) return [];
-    return PLAYBOOK_FUNCTIONS.filter((f) => f.name.startsWith(prefix)).slice(0, 6);
+    return PLAYBOOK_FUNCTIONS.filter((f) => f.name.startsWith(prefix)).slice(0, 5);
   }, [caret, draftValue, isEditing]);
 
   // Detect currently open function call at caret (handles nested completed calls!)
@@ -356,7 +356,7 @@ export function FormulaBar({
           <div
             role="listbox"
             aria-label="Saran Fungsi Excel"
-            className="absolute top-full left-0 z-40 mt-1 w-full max-w-md overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] shadow-xl"
+            className="absolute top-full left-0 z-40 mt-1 max-h-48 w-full max-w-[290px] overflow-y-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] shadow-xl"
           >
             {autocompleteSuggestions.map((fn, idx) => (
               <button
@@ -392,7 +392,7 @@ export function FormulaBar({
 
         {/* Active Function Syntax Tooltip */}
         {activeCallHint && autocompleteSuggestions.length === 0 && (
-          <div className="pointer-events-none absolute top-full left-0 z-40 mt-1 max-w-lg rounded-lg border border-[var(--color-primary)]/40 bg-[var(--color-card)] px-3 py-1.5 shadow-lg">
+          <div className="pointer-events-none absolute top-full left-0 z-40 mt-1 max-w-[300px] rounded-lg border border-[var(--color-primary)]/40 bg-[var(--color-card)] px-3 py-1.5 shadow-lg">
             <div className="tabular-cell text-xs font-semibold text-[var(--color-primary)]">
               {activeCallHint.signature}
             </div>

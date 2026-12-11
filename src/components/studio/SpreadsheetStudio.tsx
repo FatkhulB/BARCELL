@@ -74,7 +74,7 @@ import { FormulaXRayDrawer } from "./FormulaXRayDrawer";
 import { MobileSmartFormulaDeck } from "./MobileSmartFormulaDeck";
 import { PostCompletionBariModal } from "./PostCompletionBariModal";
 import { SpreadsheetGrid, type TutorialGridGuide } from "./SpreadsheetGrid";
-import { TutorialCellPopup } from "./TutorialCellPopup";
+import { TutorialCellPopup, TutorialMobileStrip } from "./TutorialCellPopup";
 
 interface SpreadsheetStudioProps {
   mission: MissionDefinition;
@@ -84,6 +84,7 @@ interface SpreadsheetStudioProps {
   initialSnapshot?: WorkbookSnapshot;
   onWorkbookChange?: (wb: WorkbookSnapshot) => void;
   onExamGraded?: (result: GradeResult) => void;
+  viewportHeightClass?: string;
 }
 
 function formatCrossSheetPrefix(sheetName: string): string {
@@ -130,6 +131,7 @@ export function SpreadsheetStudio({
   initialSnapshot,
   onWorkbookChange,
   onExamGraded,
+  viewportHeightClass = "h-[calc(100dvh-3.5rem)]",
 }: SpreadsheetStudioProps) {
   const {
     hydrated,
@@ -1346,7 +1348,7 @@ export function SpreadsheetStudio({
     <div
       ref={briefPaneRef}
       tabIndex={-1}
-      className="flex h-full flex-col overflow-y-auto bg-[var(--color-card)] p-4 outline-none"
+      className="flex h-full min-w-0 flex-col overflow-y-auto bg-[var(--color-card)] p-4 outline-none"
     >
       {/* Studio Left Pane Tab Switcher (Misi vs Bedah Materi & Matematika — hidden during Mock Exam) */}
       {!isMockExam && (
@@ -1537,7 +1539,7 @@ export function SpreadsheetStudio({
                     ? "Konsep & Persamaan Matematika"
                     : "Rumus & Alasan Pakai"}
                 </span>
-                <code className="tabular-cell block truncate font-semibold text-[var(--color-foreground)]">
+                <code className="tabular-cell mt-0.5 block break-words font-semibold text-[var(--color-foreground)]">
                   {mission.deepLesson.mathSection.equationDisplay}
                 </code>
               </div>
@@ -1789,12 +1791,12 @@ export function SpreadsheetStudio({
     </div>
   );
 
-  // Right Workspace Shell (Toolbar + FormulaBar + Grid + X-Ray + SheetTabs + Mobile Deck)
+  // Right Workspace Shell (Toolbar + FormulaBar + Mobile Tutorial Strip + Grid + X-Ray + SheetTabs + Mobile Deck)
   const rightWorkspaceContent = (
-    <div className="flex h-full min-h-0 flex-col bg-[var(--color-sheet-surface)]">
+    <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-[var(--color-sheet-surface)]">
       {/* Compact Studio Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border)] bg-[var(--color-header-surface)] px-2.5 py-1.5">
-        <div className="flex flex-wrap items-center gap-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-[var(--color-border)] bg-[var(--color-header-surface)] px-2 py-1.5">
+        <div className="flex flex-wrap items-center gap-1">
           {/* Mode Tutorial <-> Mode Challenge Switcher */}
           {!isMockExam && (
             <div
@@ -1924,7 +1926,8 @@ export function SpreadsheetStudio({
             className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--color-border)] bg-[var(--color-card)] px-2 text-xs font-semibold text-[var(--color-foreground)] hover:border-[var(--color-primary)]"
           >
             <ArrowDownToLine className="h-3.5 w-3.5 text-[var(--color-primary)]" />
-            <span className="hidden sm:inline">Fill Down</span>
+            <span className="hidden sm:inline">Fill</span>
+            <span className="hidden xl:inline">Down</span>
           </button>
 
           {/* SVG Connector & Precedents/Dependents Toggle */}
@@ -1950,7 +1953,7 @@ export function SpreadsheetStudio({
             )}
           >
             <GitBranch className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">
+            <span className="hidden xl:inline">
               {!showConnectors ? "Alur Off" : showDependents ? "Dependents" : "Precedents"}
             </span>
           </button>
@@ -1981,7 +1984,7 @@ export function SpreadsheetStudio({
             className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--color-border)] bg-[var(--color-card)] px-2 text-xs font-semibold text-[var(--color-foreground)] hover:border-[var(--color-primary)]"
           >
             <Download className="h-3.5 w-3.5" />
-            <span className="hidden md:inline">.xlsx</span>
+            <span>.xlsx</span>
           </button>
 
           <button
@@ -2073,6 +2076,48 @@ export function SpreadsheetStudio({
           }
         }}
       />
+
+      {/* Mobile Non-Occluding Tutorial Strip (<768px) */}
+      {isTutorialActive && tutorialPlan.length > 0 && (
+        <TutorialMobileStrip
+          steps={tutorialPlan}
+          currentStepIdx={activeTutorialStepIdx}
+          isEditing={isEditing}
+          draftValue={draftValue}
+          onSelectStep={(idx) => {
+            setManualTutorialStepIdx(idx);
+            const chosen = tutorialPlan[idx];
+            if (chosen) {
+              if (activeSheet !== chosen.sheetName) setActiveSheet(chosen.sheetName);
+              setActiveCell(chosen.targetCell);
+              setSelectionEnd(chosen.targetCell);
+            }
+          }}
+          onStartTypingTarget={(sheetName, cellAddr) => {
+            if (activeSheet !== sheetName) setActiveSheet(sheetName);
+            setActiveCell(cellAddr);
+            setSelectionEnd(cellAddr);
+            const rawSheet = workbook.sheets.find((s) => s.name === sheetName);
+            const existingRaw = rawSheet?.cells[cellAddr]?.raw;
+            const cellDraft =
+              existingRaw === null || existingRaw === undefined
+                ? ""
+                : typeof existingRaw === "string" && existingRaw.trim().startsWith("=")
+                  ? canonicalToLocalized(existingRaw.trim(), sep)
+                  : String(existingRaw);
+            setDraftValue(cellDraft);
+            setCursorPos(cellDraft.length);
+            setEditingOrigin({ sheet: sheetName, cell: cellAddr });
+            setIsEditing(true);
+            setTimeout(() => formulaInputRef.current?.focus(), 0);
+          }}
+          onApplyAutofill={(originCell, destCell) => {
+            handleFillRange(originCell, destCell, activeTutorialStep?.sheetName);
+          }}
+          onClearTargetCell={handleClearTutorialCell}
+          onRunGrader={handleRunGrader}
+        />
+      )}
 
       {/* Interactive 2D Spreadsheet Grid + SVG Data-Flow Connectors + Tutorial Bari Cell Popup */}
       {currentEvalSheet && (
@@ -2276,20 +2321,20 @@ export function SpreadsheetStudio({
   );
 
   return (
-    <div ref={studioRootRef} className="flex h-[calc(100dvh-3.5rem)] flex-col overflow-hidden">
+    <div ref={studioRootRef} className={cn("flex flex-col overflow-hidden", viewportHeightClass)}>
       {/* Screen-reader live region (WCAG 2.2 AA) */}
       <div className="sr-only" aria-live="polite" aria-atomic="true">
         {liveAnnouncement}
       </div>
 
       {/* Desktop Resizable Split-Screen Studio (>= 1024px) */}
-      <div className="hidden h-full min-h-0 flex-1 lg:flex">
+      <div className="hidden h-full min-h-0 min-w-0 flex-1 overflow-hidden lg:flex">
         <PanelGroup direction="horizontal" autoSaveId="barcell-studio-split">
-          <Panel defaultSize={34} minSize={24} maxSize={48}>
+          <Panel defaultSize={34} minSize={24} maxSize={48} className="min-w-0 overflow-hidden">
             {leftBriefContent}
           </Panel>
           <PanelResizeHandle className="w-1.5 bg-[var(--color-border)] transition-colors hover:bg-[var(--color-primary)]" />
-          <Panel defaultSize={66} minSize={50}>
+          <Panel defaultSize={66} minSize={50} className="min-w-0 overflow-hidden">
             {rightWorkspaceContent}
           </Panel>
         </PanelGroup>
@@ -2321,7 +2366,7 @@ export function SpreadsheetStudio({
             </div>
           )}
         </div>
-        <div className="flex-1 min-h-0">{rightWorkspaceContent}</div>
+        <div className="min-w-0 flex-1 min-h-0 overflow-hidden">{rightWorkspaceContent}</div>
       </div>
 
       {/* Interactive Post-Completion Bari Decision Popup (Same Topic More Complex vs Next Material) */}

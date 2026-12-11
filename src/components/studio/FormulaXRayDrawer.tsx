@@ -33,7 +33,7 @@ export function FormulaXRayDrawer({
   return (
     <section
       aria-label="Formula X-Ray AST Step-by-Step Evaluator"
-      className="border-t-2 border-[var(--color-primary)] bg-[var(--color-card)] px-3 py-2.5 shadow-inner"
+      className="min-w-0 overflow-hidden border-t-2 border-[var(--color-primary)] bg-[var(--color-card)] px-3 py-2.5 shadow-inner"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
@@ -87,12 +87,12 @@ export function FormulaXRayDrawer({
           Pilih sel yang berisi rumus diawali <code className="tabular-cell font-semibold">=</code> untuk membedah evaluasi AST langkah demi langkah.
         </p>
       ) : (
-        <div className="mt-2.5 grid gap-2.5 md:grid-cols-12">
+        <div className="mt-2.5 grid min-w-0 gap-2.5 md:grid-cols-12">
           {/* Active Sub-Expression & Result */}
-          <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-background)] p-2.5 md:col-span-7">
-            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          <div className="min-w-0 overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-background)] p-2.5 md:col-span-7">
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
               <span className="font-semibold text-[var(--color-muted-foreground)]">Sub-ekspresi:</span>
-              <code className="tabular-cell rounded bg-[var(--color-primary)]/15 px-1.5 py-0.5 font-semibold text-[var(--color-primary)]">
+              <code className="tabular-cell max-w-full break-all rounded bg-[var(--color-primary)]/15 px-1.5 py-0.5 font-semibold text-[var(--color-primary)]">
                 {activeStep.expression}
               </code>
               <span className="text-[var(--color-muted-foreground)]">→</span>
@@ -141,7 +141,7 @@ export function FormulaXRayDrawer({
           </div>
 
           {/* Stepper Timeline Pills */}
-          <div className="flex max-h-28 flex-col gap-1 overflow-y-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-background)] p-2 md:col-span-5">
+          <div className="flex max-h-28 min-w-0 flex-col gap-1 overflow-y-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-background)] p-2 md:col-span-5">
             {steps.map((st, idx) => (
               <button
                 key={st.nodeId}

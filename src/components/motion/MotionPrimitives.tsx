@@ -202,7 +202,7 @@ export function ScrollJourneyTimeline({ items }: { items: JourneyNodeItem[] }) {
       {/* Static muted rail */}
       <div
         aria-hidden="true"
-        className="absolute top-2 bottom-2 left-3.5 w-[3px] rounded-full bg-[var(--color-border)] sm:left-5"
+        className="absolute top-2 bottom-2 left-[12.5px] w-[3px] rounded-full bg-[var(--color-border)] sm:left-[18.5px]"
       />
       {/* Scroll-drawn animated rail */}
       <motion.div
@@ -212,7 +212,7 @@ export function ScrollJourneyTimeline({ items }: { items: JourneyNodeItem[] }) {
             ? { scaleY: 1, transformOrigin: "50% 0%" }
             : { scaleY: railScaleY, transformOrigin: "50% 0%" }
         }
-        className="absolute top-2 bottom-2 left-3.5 w-[3px] rounded-full bg-gradient-to-b from-[var(--color-primary)] via-[var(--color-secondary)] to-[var(--color-accent)] sm:left-5"
+        className="absolute top-2 bottom-2 left-[12.5px] w-[3px] rounded-full bg-gradient-to-b from-[var(--color-primary)] via-[var(--color-secondary)] to-[var(--color-accent)] sm:left-[18.5px]"
       />
 
       <div className="space-y-5">
@@ -270,19 +270,19 @@ export function ScrollJourneyTimeline({ items }: { items: JourneyNodeItem[] }) {
 
                   {/* Math <-> Excel Preview Strip */}
                   <div className="mt-3 grid gap-2 border-t border-[var(--color-border)] pt-3 sm:grid-cols-2">
-                    <div className="rounded-lg bg-[var(--color-muted)]/60 px-3 py-2">
+                    <div className="min-w-0 rounded-lg bg-[var(--color-muted)]/60 px-3 py-2">
                       <span className="block text-[10px] font-bold tracking-wider text-[var(--color-muted-foreground)] uppercase">
                         Persamaan Matematika
                       </span>
-                      <code className="tabular-cell mt-0.5 block text-xs font-semibold text-[var(--color-foreground)]">
+                      <code className="tabular-cell mt-0.5 block overflow-x-auto text-xs font-semibold break-words text-[var(--color-foreground)]">
                         {item.mathFormula}
                       </code>
                     </div>
-                    <div className="rounded-lg bg-[var(--color-primary)]/8 px-3 py-2">
+                    <div className="min-w-0 rounded-lg bg-[var(--color-primary)]/8 px-3 py-2">
                       <span className="block text-[10px] font-bold tracking-wider text-[var(--color-primary)] uppercase">
                         Padanan Excel
                       </span>
-                      <code className="tabular-cell mt-0.5 block text-xs font-semibold text-[var(--color-foreground)]">
+                      <code className="tabular-cell mt-0.5 block overflow-x-auto text-xs font-semibold break-all text-[var(--color-foreground)]">
                         {item.excelFormula}
                       </code>
                     </div>

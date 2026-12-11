@@ -124,25 +124,54 @@ export function SvgDataFlowOverlay({
           const endBox = getBox(ref.end) ?? startBox;
           if (!startBox || !endBox) continue;
 
-          const srcX = (startBox.left + endBox.right) / 2;
-          const srcY = (startBox.top + endBox.bottom) / 2;
-          const dstX = targetBox.cx;
-          const dstY = targetBox.cy;
+          const boxLeft = Math.min(startBox.left, endBox.left);
+          const boxRight = Math.max(startBox.right, endBox.right);
+          const boxTop = Math.min(startBox.top, endBox.top);
+          const boxBottom = Math.max(startBox.bottom, endBox.bottom);
+          const srcCx = (boxLeft + boxRight) / 2;
+          const srcCy = (boxTop + boxBottom) / 2;
+          const sameColumn = Math.abs(targetBox.cx - srcCx) < 42;
 
-          // Smooth curved bezier offset by slot so overlapping arcs separate nicely
-          const midX = (srcX + dstX) / 2;
-          const midY = (srcY + dstY) / 2;
-          const bend = (ref.slot % 2 === 0 ? 1 : -1) * (18 + ref.slot * 5);
-          const ctrlX = midX + (Math.abs(dstY - srcY) > 20 ? bend : 0);
-          const ctrlY = midY + (Math.abs(dstX - srcX) > 20 ? bend : -22);
+          let srcX: number;
+          let srcY: number;
+          let dstX: number;
+          let dstY: number;
+          let ctrlX: number;
+          let ctrlY: number;
+
+          if (sameColumn) {
+            // Route along left lane of the column so numbers/labels stay completely unobscured
+            srcX = boxLeft + 12;
+            srcY = srcCy;
+            dstX = targetBox.left + 12;
+            dstY = targetBox.cy;
+            const laneShift = 18 + ref.slot * 7;
+            ctrlX = Math.max(46, Math.min(srcX, dstX) - laneShift);
+            ctrlY = (srcY + dstY) / 2;
+          } else {
+            const goingRight = targetBox.cx >= srcCx;
+            srcX = goingRight ? boxRight - 4 : boxLeft + 4;
+            srcY = srcCy;
+            dstX = goingRight ? targetBox.left + 3 : targetBox.right - 3;
+            dstY = targetBox.cy;
+            const midX = (srcX + dstX) / 2;
+            const midY = (srcY + dstY) / 2;
+            const bend = (ref.slot % 2 === 0 ? 1 : -1) * (16 + ref.slot * 4);
+            ctrlX = midX + (Math.abs(dstY - srcY) > 20 ? bend : 0);
+            ctrlY = midY + (Math.abs(dstX - srcX) > 20 ? bend : -20);
+          }
+
+          // Quadratic Bezier point at t=0.5 sits cleanly along the arc rather than on text
+          const badgeX = 0.25 * srcX + 0.5 * ctrlX + 0.25 * dstX;
+          const badgeY = 0.25 * srcY + 0.5 * ctrlY + 0.25 * dstY;
 
           nextPaths.push({
             id: `prec-${ref.slot}-${ref.ref}`,
             d: `M ${srcX} ${srcY} Q ${ctrlX} ${ctrlY} ${dstX} ${dstY}`,
             colorVar: REF_COLOR_VARS[ref.slot] ?? "var(--color-ref-1)",
             dashArray: REF_DASH_PATTERNS[ref.slot] ?? "",
-            badgeX: (srcX + ctrlX) / 2,
-            badgeY: (srcY + ctrlY) / 2,
+            badgeX,
+            badgeY,
             slot: ref.slot,
             label: `[${ref.slot}]`,
           });
@@ -182,7 +211,7 @@ export function SvgDataFlowOverlay({
         aria-hidden="true"
         width={svgSize.width}
         height={svgSize.height}
-        className="pointer-events-none absolute top-0 left-0 z-20 overflow-visible"
+        className="pointer-events-none absolute top-0 left-0 z-[12] overflow-visible"
       >
         <defs>
           {[1, 2, 3, 4, 5, 6].map((slot) => (
@@ -213,12 +242,20 @@ export function SvgDataFlowOverlay({
               markerEnd={`url(#barcell-arrow-${p.slot})`}
               className="connector-flow"
             />
-            <circle cx={p.badgeX} cy={p.badgeY} r="9" fill={p.colorVar} />
+            <circle
+              cx={p.badgeX}
+              cy={p.badgeY}
+              r="7.5"
+              fill={p.colorVar}
+              fillOpacity="0.94"
+              stroke="#FFFFFF"
+              strokeWidth="1.5"
+            />
             <text
               x={p.badgeX}
-              y={p.badgeY + 3.5}
+              y={p.badgeY + 3}
               textAnchor="middle"
-              fontSize="9"
+              fontSize="8"
               fontWeight="700"
               fill="#FFFFFF"
               className="tabular-cell"
@@ -233,7 +270,7 @@ export function SvgDataFlowOverlay({
       {(crossSheetRefs.length > 0 || overflowCount > 0) && (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute right-2 bottom-2 z-30 flex flex-wrap gap-1.5"
+          className="pointer-events-none absolute bottom-2 left-12 z-[15] flex flex-wrap gap-1.5"
         >
           {crossSheetRefs.map((r) => (
             <span

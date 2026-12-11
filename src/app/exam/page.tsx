@@ -281,9 +281,9 @@ export default function PersonalMockExamPage() {
   }
 
   return (
-    <div className="flex flex-col">
+    <div className="flex h-[calc(100dvh-3.5rem)] flex-col overflow-hidden">
       {/* Compact Exam Top Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border)] bg-[var(--color-card)] px-4 py-2 text-xs">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border)] bg-[var(--color-card)] px-4 py-2 text-xs">
         <div className="flex items-center gap-2">
           <span className="inline-flex items-center gap-1 rounded-full bg-[var(--color-accent)]/15 px-2.5 py-0.5 font-bold text-[var(--color-accent)]">
             <Lock className="h-3 w-3" />
@@ -333,6 +333,7 @@ export default function PersonalMockExamPage() {
           key={examTasks[taskIdx].id}
           mission={examTasks[taskIdx]}
           initialSnapshot={examDrafts[taskIdx]}
+          viewportHeightClass="min-h-0 flex-1"
           onWorkbookChange={(wb) =>
             setExamDrafts((prev) => ({ ...prev, [taskIdx]: wb }))
           }
